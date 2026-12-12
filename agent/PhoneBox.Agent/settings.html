@@ -1308,6 +1308,15 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
         <p class="hint" style="margin:-2px 0 12px" data-i18n="s.cursor.approvalsHint">Cursor's hook runs before every shell command and MCP tool call of its agent, also the ones it would run by itself. While a phone is connected, each one waits for Allow or Deny there; without a phone, or with no answer, Cursor goes on as usual. With "Also watch Cursor in WSL" on, the hook is installed in the running distros too (projects opened over Remote - WSL run their hooks there).</p>
         <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="cursor.phoneApprovals" aria-labelledby="cursorAskOnPhoneLabel"><span></span></label> <span id="cursorAskOnPhoneLabel" data-i18n="s.cursor.askOnPhone">Ask on the phone for Cursor</span></div>
         <div class="field" style="max-width:260px;margin-top:12px"><label data-i18n="s.claude.timeout">Seconds to answer before the terminal takes over</label><input type="number" min="10" max="3600" data-bind="claude.timeoutSec" data-type="int"></div>
+        <div style="margin-top:16px">
+          <h4 data-i18n="s.phoneFetch.title">Fetch phone files</h4>
+          <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="phoneFetch.enabled"><span></span></label> <span data-i18n="s.phoneFetch.enabled">Allow phone file requests</span></div>
+          <div class="field"><label data-i18n="s.phoneFetch.maxFileBytes">Maximum file size (bytes)</label><input type="number" min="1" data-bind="phoneFetch.maxFileBytes" data-type="int"></div>
+          <div class="field"><label data-i18n="s.phoneFetch.approvalTimeoutSec">Approval timeout (seconds)</label><input type="number" min="1" data-bind="phoneFetch.approvalTimeoutSec" data-type="int"></div>
+          <div class="field"><label data-i18n="s.phoneFetch.timeoutSec">Phone response timeout (seconds)</label><input type="number" min="1" data-bind="phoneFetch.timeoutSec" data-type="int"></div>
+          <div class="field"><label data-i18n="s.phoneFetch.recentMax">Maximum recent files</label><input type="number" min="1" data-bind="phoneFetch.recentMax" data-type="int"></div>
+          <div class="field"><label data-i18n="s.phoneFetch.saveDir">Save folder (relative to agent settings)</label><input type="text" data-bind="phoneFetch.saveDir"></div>
+        </div>
         <p class="hint" style="margin:4px 0 0" data-i18n="s.claude.timeoutReinstall">Each hook keeps the seconds it was installed with: after changing them, remove the hook and install it again.</p>
 
         <div class="row" style="margin:14px 0 8px"><b style="min-width:92px">WorkBuddy</b><button class="btn" id="workbuddyHookBtn" data-i18n="s.claude.installHook">Install hook</button><span class="hint" id="workbuddyHookState"></span></div>

@@ -912,9 +912,28 @@ class MainActivity : Activity(), SensorEventListener {
         } catch (_: Throwable) {}
     }
 
+    @Deprecated("Uses the Activity result pattern already supported by this Activity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != FILE_ACCESS_PICK_TREE || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val root = android.provider.DocumentsContract.getTreeDocumentId(uri)
+            val document = android.provider.DocumentsContract.buildDocumentUriUsingTree(uri, root)
+            val label = contentResolver.query(document, arrayOf(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            } ?: root.substringAfterLast(':')
+            FileAccessPrefs.add(applicationContext, FileAccessPrefs.Folder(uri.toString(), label, root.replace(':', '/')))
+            FileAccessService.foldersChanged(applicationContext)
+        } catch (_: Exception) { Toast.makeText(this, "Could not read the selected folder", Toast.LENGTH_SHORT).show() }
+    }
+
     override fun onResume() {
         super.onResume()
         ClipboardService.sync(applicationContext) // Phone bridge: starts, stops or reconnects it to match the switch
+        if (FileAccessPrefs.pruneLostPermissions(applicationContext)) FileAccessService.foldersChanged(applicationContext)
+        FileAccessService.sync(applicationContext)
         if (!hasWeb) return
         resumed = true
         AppUpdate.onPanelResumed() // back from the installer's dialog (#1274)
@@ -1137,6 +1156,32 @@ class MainActivity : Activity(), SensorEventListener {
 
     inner class Bridge {
         private fun ok(key: String) = key == bridgeKey
+
+        @JavascriptInterface
+        fun fileAccessState(key: String): String = if (ok(key)) FileAccessPrefs.state(applicationContext) else "{}"
+
+        @JavascriptInterface
+        fun fileAccessSetEnabled(key: String, on: Boolean) {
+            if (!ok(key)) return
+            FileAccessPrefs.setEnabled(applicationContext, on)
+            FileAccessService.sync(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun fileAccessAddFolder(key: String) {
+            if (!ok(key)) return
+            runOnUiThread {
+                if (!destroyed) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), FILE_ACCESS_PICK_TREE)
+            }
+        }
+
+        @JavascriptInterface
+        fun fileAccessRemoveFolder(key: String, uri: String) {
+            if (!ok(key)) return
+            FileAccessPrefs.remove(applicationContext, uri)
+            FileAccessService.foldersChanged(applicationContext)
+        }
 
         /** The phone's-music calls do nothing while its switch is off, keyed or not. */
         private fun phoneMediaOn() = BridgePrefs.phoneMediaEnabled(applicationContext)
@@ -1582,6 +1627,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     companion object {
+        private const val FILE_ACCESS_PICK_TREE = 7301
         private const val ASSET_HOST = "appassets.androidplatform.net"
         private const val PANEL_ORIGIN = "http://$ASSET_HOST"
         private const val STORAGE_MOVED = "storage-moved-to-http"

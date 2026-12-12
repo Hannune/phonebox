@@ -176,6 +176,15 @@
                 android:value="Shares the clipboard with the paired computer while the user has Phone bridge turned on" />
         </service>
 
+        <service
+            android:name=".FileAccessService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Shares files in folders selected by the user with the paired computer" />
+        </service>
+
         <!-- Phone bridge notifications: sees the phone's notifications to show them on the Mac. Disabled until the notification
              switch is on (BridgeEntryPoints), so it is not in the system's Notification access list for anyone else. -->
         <service

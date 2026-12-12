@@ -149,6 +149,7 @@ public sealed class AgentConfig
     public ComputerTimeConfig ComputerTime { get; set; } = new();
     /// <summary>The phone's microphone, played into a virtual audio cable (Windows; off by default).</summary>
     public PhoneMicConfig PhoneMic { get; set; } = new();
+    public PhoneFetchConfig PhoneFetch { get; set; } = new();
 
     private PhoneConfig? PhoneFor(string? deviceId) =>
         string.IsNullOrWhiteSpace(deviceId) ? null : Phones.FirstOrDefault(p => p.Id == deviceId);
@@ -606,13 +607,47 @@ public sealed class LanConfig
 
 public sealed class UpdateConfig
 {
-    /// <summary>Install new GitHub releases automatically (phone app over USB, agent in place).</summary>
-    public bool Auto { get; set; } = true;
-    public string Repo { get; set; } = "ersinkoc/phonebox";
+    /// <summary>Install releases from the Hannune fork when explicitly enabled.</summary>
+    public bool Auto { get; set; } = false;
+    public string Repo { get; set; } = "Hannune/phonebox";
+}
+
+public sealed class PhoneFetchFolder
+{
+    /// <summary>The SAF tree URI selected on the phone.</summary>
+    public string Uri { get; set; } = "";
+    /// <summary>The folder name shown to people.</summary>
+    public string Label { get; set; } = "";
+    /// <summary>The readable path prefix for files in this folder.</summary>
+    public string Root { get; set; } = "";
+}
+
+public sealed class PhoneFetchConfig
+{
+    /// <summary>Allow requests to fetch files from the phone.</summary>
+    public bool Enabled { get; set; } = false;
+    /// <summary>Folders selected by the phone with SAF.</summary>
+    public List<PhoneFetchFolder> Folders { get; set; } = [];
+    /// <summary>Destination relative to the agent configuration folder.</summary>
+    public string SaveDir { get; set; } = "phone-files";
+    /// <summary>Maximum bytes accepted for one file.</summary>
+    public long MaxFileBytes { get; set; } = 100L * 1024 * 1024;
+    /// <summary>Seconds to wait for a phone response.</summary>
+    public int TimeoutSec { get; set; } = 90;
+    /// <summary>Seconds to wait for an outside-folder approval.</summary>
+    public int ApprovalTimeoutSec { get; set; } = 180;
+    /// <summary>Maximum number of recent entries requested.</summary>
+    public int RecentMax { get; set; } = 20;
+    /// <summary>Optional URL to forward a completed file to.</summary>
+    public string ForwardUrl { get; set; } = "";
+    /// <summary>Token sent only to the forwarding endpoint.</summary>
+    public string ForwardToken { get; set; } = "";
 }
 
 public sealed class ClaudeConfig
 {
+    /// <summary>Skip phone approval when this named environment variable is nonempty in the hook process.</summary>
+    public string SkipWhenEnv { get; set; } = "";
     /// <summary>Show AI coding-agent permission prompts on the phone (needs an agent hook, see Settings › General).</summary>
     public bool PhoneApprovals { get; set; } = true;
     /// <summary>How long the phone may take before the coding agent asks in its normal UI instead.</summary>
@@ -857,6 +892,8 @@ public sealed class OpenCodeConfig
 /// </summary>
 public sealed class BridgeConfig
 {
+    /// <summary>Allow the phone file request stream independently of clipboard sharing.</summary>
+    public bool FileAccess { get; set; } = false;
     /// <summary>Share copied text with the phone, both ways (plain text, up to 64 KiB).</summary>
     public bool Clipboard { get; set; }
 

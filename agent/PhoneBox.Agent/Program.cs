@@ -11,6 +11,7 @@ var configDir = Path.GetDirectoryName(configPath) ?? AppPaths.ConfigDir;
 // the saved port (#682); --port wins over it
 var endpoint = AgentEndpoint.FromArgs(args, () => AgentEndpoint.SavedPort(configPath));
 var Port = endpoint.Port;
+if (args.Contains("--mcp")) { Environment.ExitCode = await ClaudeMcpServer.RunAsync(Port); return; }
 string[] SameOrigins = [$"http://127.0.0.1:{Port}", $"http://localhost:{Port}"];
 
 // Older installers expect one line. The paired flag lets new installers ask even an old agent without starting it.
@@ -155,6 +156,7 @@ if (OperatingSystem.IsLinux())
 #endif
 builder.Services.AddSingleton<CommandRunner>();
 builder.Services.AddSingleton<ApprovalStore>();
+builder.Services.AddSingleton(sp => new PhoneFiles(sp.GetRequiredService<ConfigStore>(), sp.GetRequiredService<BridgeStream>(), sp.GetRequiredService<ApprovalStore>(), sp.GetRequiredService<ILogger<PhoneFiles>>(), () => ApprovalStore.PhoneConnected, configDir));
 builder.Services.AddSingleton<CopilotApprovals>();
 builder.Services.AddSingleton<HomeAssistant>();
 builder.Services.AddSingleton<AppConsole>();
@@ -1419,7 +1421,7 @@ app.MapPost(ClaudeHook.Endpoint, async (HttpRequest req, ConfigStore cfg, Approv
     JsonElement input;
     try { using var doc = await JsonDocument.ParseAsync(req.Body, cancellationToken: req.HttpContext.RequestAborted); input = doc.RootElement.Clone(); }
     catch (JsonException) { return Results.Text(""); }
-    var output = await ClaudeHook.HandleAsync(input, cfg, approvals, sessions, req.HttpContext.RequestAborted);
+    var output = await ClaudeHook.HandleAsync(input, cfg, approvals, sessions, req.HttpContext.RequestAborted, req.Headers["X-PhoneBox-Skip-Env"].ToString());
     return output is null ? Results.Text("") : Results.Json(output);
 });
 // Claude Code Stop hook (local only): with Reply from the phone on, waits for a typed reply, prints nothing otherwise.
@@ -1575,6 +1577,7 @@ app.MapGet("/api/approvals", (ApprovalStore a) =>
     Results.Json(new { items = a.Snapshot(), now = a.AgentNow() }));
 app.MapPost("/api/approvals/{id}", (string id, string decision, string? value, ApprovalStore a) =>
     a.Decide(id, decision, value) ? Results.Ok() : Results.NotFound());
+PhoneFilesApi.Map(app, gate);
 
 // Spectrum bars widget: each call keeps audio capture running for a few seconds and returns the latest bands
 // (the live stream also sends them as "spectrum" events; panels without the stream poll this instead).

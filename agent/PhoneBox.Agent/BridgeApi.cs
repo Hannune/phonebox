@@ -42,7 +42,7 @@ internal static class BridgeApi
                 ctx.Request.Headers["X-PhoneBox-Device"].ToString());
             bool StillAuthorized() => gate.PhoneAllowed(port, https, method, path, origin, key, deviceId);
             if (!StillAuthorized()) return Results.Json(new { error = "not allowed here" }, statusCode: 403);
-            if (ctx.RequestServices.GetService<ClipboardBridge>() is null) return Results.Json(new { error = "not supported on this system" }, statusCode: 501);
+            if (ctx.RequestServices.GetService<ClipboardBridge>() is null && !cfg.Get().Bridge.FileAccess) return Results.Json(new { error = "not supported on this system" }, statusCode: 501);
             if (!StreamAllowed(cfg)) return Results.Json(new { error = "off" }, statusCode: 403);
             await StreamAsync(ctx, cfg, bridge, StillAuthorized, life.ApplicationStopping);
             return Results.Empty;
@@ -192,7 +192,7 @@ internal static class BridgeApi
         && long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : null;
 
     /// <summary>The bridge stream follows the clipboard switch: when it is off a new connection is refused and an open one ends.</summary>
-    public static bool StreamAllowed(ConfigStore config) => config.Get().Bridge.Clipboard;
+    public static bool StreamAllowed(ConfigStore config) => config.Get().Bridge.Clipboard || config.Get().Bridge.FileAccess;
 
     /// <summary>How often an open stream looks at the switch and the phone's key on its own, apart from every pass of its loop.</summary>
     private const int SwitchCheckMs = 500;
@@ -237,6 +237,7 @@ internal static class BridgeApi
             // the switch and the key are checked every pass (at least once a second), so either one ends the stream
             while (!ct.IsCancellationRequested && Open())
             {
+                Interlocked.Exchange(ref ApprovalStore.PhoneLastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                 foreach (var e in bridge.Since(seq, device))
                 {
                     if (!Open()) return; // the switch was turned off (or the key revoked) during this batch: nothing more is written

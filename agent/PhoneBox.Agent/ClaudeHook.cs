@@ -90,9 +90,17 @@ public static partial class ClaudeHook
     }
 
     /// <summary>Handles one hook call; returns the JSON for the hook to print, or null for "no decision".</summary>
-    public static async Task<object?> HandleAsync(JsonElement input, ConfigStore cfg, ApprovalStore approvals, SessionMonitor sessions, CancellationToken aborted)
-        => await HandlePermissionAsync(input, cfg, approvals, sessions, aborted, "Claude Code", "claude:", allowQuestions: true,
+    public static async Task<object?> HandleAsync(JsonElement input, ConfigStore cfg, ApprovalStore approvals, SessionMonitor sessions, CancellationToken aborted, string? skipEnvValue = null)
+    {
+        if (ShouldSkipPhoneApproval(cfg.Get().Claude.SkipWhenEnv, skipEnvValue)) return null;
+        return await HandlePermissionAsync(input, cfg, approvals, sessions, aborted, "Claude Code", "claude:", allowQuestions: true,
             answerQuestions: true);
+    }
+
+    internal static bool ShouldSkipPhoneApproval(string? name, string? value) => ValidEnvName(name) && !string.IsNullOrEmpty(value);
+
+    private static bool ValidEnvName(string? name) => !string.IsNullOrEmpty(name) &&
+        System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9_]+$");
 
     internal static async Task<object?> HandleWorkBuddyAsync(JsonElement input, ConfigStore cfg, ApprovalStore approvals,
         SessionMonitor sessions, CancellationToken aborted, string? homeDir = null)
@@ -445,8 +453,10 @@ public static partial class ClaudeHook
     // --noproxy: a proxy in the user's curl settings (or *_proxy variables) must never receive the request, which
     // carries the command and paths the agent asks about
     // Windows runs curl.exe (the hook may run in PowerShell, where curl is Invoke-WebRequest); WSL, Linux and macOS curl
-    private static string HookCommand(int port, string endpoint, bool windows) =>
-        $"{(windows ? "curl.exe" : "curl")} -s --noproxy 127.0.0.1 --max-time 3600 -X POST http://127.0.0.1:{port}{endpoint} -H \"Content-Type: application/json\" --data-binary \"@-\"";
+    internal static string HookCommand(int port, string endpoint, bool windows, string? skipWhenEnv = null) =>
+        $"{(windows ? "curl.exe" : "curl")} -s --noproxy 127.0.0.1 --max-time 3600 -X POST http://127.0.0.1:{port}{endpoint} -H \"Content-Type: application/json\"" +
+        (endpoint == Endpoint && ValidEnvName(skipWhenEnv) ? $" -H \"X-PhoneBox-Skip-Env: {(windows ? "%" + skipWhenEnv + "%" : "${" + skipWhenEnv + "}")}\"" : "") +
+        " --data-binary \"@-\"";
 
     // One event that withdraws a card: short (the agent answers at once) and never blocking Claude Code
     private static void ConfigureContinued(JsonObject hooks, string ev, bool install, int port, bool windows) =>
@@ -596,16 +606,16 @@ public static partial class ClaudeHook
     /// </summary>
     public static string? ConfigureAll(bool install, int port, ClaudeConfig c, Func<string, bool>? only = null) =>
         ConfigureAll(install, port, c.TimeoutSec, c.ExtraCredentialDirs, c.WatchWsl, SettingsPath, () => WslHomes.Running(), WslInstallsPath,
-            only: only);
+            only: only, skipWhenEnv: c.SkipWhenEnv);
 
     internal static string? ConfigureAll(bool install, int port, int timeoutSec, IEnumerable<ClaudeCredentialDir>? extra, bool wsl,
         string main, Func<IReadOnlyList<WslHomes.Entry>> running, string installsPath, Func<IReadOnlyList<string>, string?>? restrict = null,
-        Func<string, bool>? only = null) =>
+        Func<string, bool>? only = null, string? skipWhenEnv = null) =>
         WslHookInstalls.ConfigureAll(install, wsl, running, installsPath, ".claude", "settings.json",
             // every file is tried, so one broken settings.json doesn't leave the others without the hook
             native: () => SettingsPaths(extra, main).Where(p => !install || only is null || only(p))
-                .Select(p => Configure(install, port, timeoutSec, p)).ToList().FirstOrDefault(e => e is not null),
-            inDistro: (path, home, wrote) => Configure(install, port, timeoutSec, path, Endpoint, windows: false, reachable: home, wrote: wrote),
+                .Select(p => Configure(install, port, timeoutSec, p, Endpoint, skipWhenEnv: skipWhenEnv)).ToList().FirstOrDefault(e => e is not null),
+            inDistro: (path, home, wrote) => Configure(install, port, timeoutSec, path, Endpoint, windows: false, reachable: home, wrote: wrote, skipWhenEnv: skipWhenEnv),
             restrict: restrict, only: only);
 
     internal static string? Configure(bool install, int port, int timeoutSec, string path)
@@ -619,7 +629,7 @@ public static partial class ClaudeHook
     /// written: the backup, then the file itself.
     /// </summary>
     internal static string? Configure(bool install, int port, int timeoutSec, string path, string endpoint, bool? windows = null,
-        string? reachable = null, Action<string>? wrote = null)
+        string? reachable = null, Action<string>? wrote = null, string? skipWhenEnv = null)
     {
         var win = windows ?? OperatingSystem.IsWindows();
         try
@@ -675,7 +685,7 @@ public static partial class ClaudeHook
                     ["hooks"] = new JsonArray(new JsonObject
                     {
                         ["type"] = "command",
-                        ["command"] = HookCommand(port, endpoint, win),
+                        ["command"] = HookCommand(port, endpoint, win, skipWhenEnv),
                         ["timeout"] = Math.Clamp(timeoutSec, 10, 3600) + 15,
                     }),
                 });
