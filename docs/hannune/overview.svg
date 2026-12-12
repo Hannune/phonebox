@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="470" viewBox="0 0 960 470" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333A2F"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="470" rx="16" fill="#ffffff"/>
+  <text x="480" y="38" text-anchor="middle" font-size="20" font-weight="700" fill="#333A2F">How it will work</text>
+
+  <!-- private network -->
+  <rect x="250" y="62" width="460" height="356" rx="16" fill="#EBEDDF" fill-opacity="0.45" stroke="#7A8270" stroke-width="1.5" stroke-dasharray="7 6"/>
+  <text x="480" y="88" text-anchor="middle" font-size="14" font-weight="600" fill="#5A6250">Private network: your own VPN, or Tailscale</text>
+  <text x="480" y="404" text-anchor="middle" font-size="13" fill="#7A8270">Nothing is opened to the public internet</text>
+
+  <!-- phone -->
+  <rect x="40" y="70" width="180" height="340" rx="28" fill="#EBEDDF" stroke="#333A2F" stroke-width="2"/>
+  <rect x="105" y="84" width="50" height="6" rx="3" fill="#7A8270"/>
+  <text x="130" y="220" text-anchor="middle" font-size="18" font-weight="700" fill="#333A2F">Your phone</text>
+  <text x="130" y="246" text-anchor="middle" font-size="14" fill="#5A6250">PhoneBox app</text>
+
+  <!-- server -->
+  <rect x="740" y="70" width="180" height="340" rx="12" fill="#333A2F"/>
+  <text x="830" y="205" text-anchor="middle" font-size="18" font-weight="700" fill="#ffffff">Your local server</text>
+  <text x="830" y="234" text-anchor="middle" font-size="14" fill="#EBEDDF">Claude Code</text>
+  <text x="830" y="256" text-anchor="middle" font-size="14" fill="#EBEDDF">PhoneBox agent</text>
+
+  <!-- row 1: approve / deny -->
+  <text x="270" y="128" font-size="15" font-weight="700" fill="#333A2F">Approve / deny</text>
+  <rect x="392" y="114" width="92" height="20" rx="10" fill="#7A8270"/>
+  <text x="438" y="128" text-anchor="middle" font-size="11.5" font-weight="600" fill="#ffffff">in PhoneBox</text>
+  <line x1="232" y1="144" x2="728" y2="144" stroke="#333A2F" stroke-width="2" marker-start="url(#ah)" marker-end="url(#ah)"/>
+  <text x="270" y="164" font-size="12.5" fill="#5A6250">Claude asks for permission, you tap allow or deny</text>
+
+  <!-- row 2: notifications -->
+  <text x="270" y="200" font-size="15" font-weight="700" fill="#333A2F">Notifications</text>
+  <rect x="380" y="186" width="66" height="20" rx="10" fill="#ffffff" stroke="#B84A00" stroke-width="1.2"/>
+  <text x="413" y="200" text-anchor="middle" font-size="11.5" font-weight="600" fill="#B84A00">planned</text>
+  <line x1="728" y1="216" x2="232" y2="216" stroke="#333A2F" stroke-width="2" marker-end="url(#ah)"/>
+  <text x="270" y="236" font-size="12.5" fill="#5A6250">Mail alerts and job events, pushed to the phone</text>
+
+  <!-- row 3: file fetch -->
+  <text x="270" y="272" font-size="15" font-weight="700" fill="#333A2F">Phone file fetch</text>
+  <rect x="398" y="258" width="66" height="20" rx="10" fill="#ffffff" stroke="#B84A00" stroke-width="1.2"/>
+  <text x="431" y="272" text-anchor="middle" font-size="11.5" font-weight="600" fill="#B84A00">planned</text>
+  <line x1="232" y1="288" x2="728" y2="288" stroke="#333A2F" stroke-width="2" marker-start="url(#ah)" marker-end="url(#ah)"/>
+  <text x="270" y="308" font-size="12.5" fill="#5A6250">Claude asks for a file, the phone sends it from folders you pick</text>
+
+  <!-- row 4: voice -->
+  <text x="270" y="344" font-size="15" font-weight="700" fill="#333A2F">Voice conversation</text>
+  <rect x="418" y="330" width="66" height="20" rx="10" fill="#ffffff" stroke="#B84A00" stroke-width="1.2"/>
+  <text x="451" y="344" text-anchor="middle" font-size="11.5" font-weight="600" fill="#B84A00">planned</text>
+  <line x1="232" y1="360" x2="728" y2="360" stroke="#333A2F" stroke-width="2" marker-start="url(#ah)" marker-end="url(#ah)"/>
+  <text x="270" y="380" font-size="12.5" fill="#5A6250">You talk, Claude Code answers out loud</text>
+</svg>
