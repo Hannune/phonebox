@@ -16,6 +16,23 @@ The server exposes these tools:
 
 The MCP process only forwards requests to the agent's local HTTP listener. Keep the regular PhoneBox agent running while using the tools.
 
+If no phone folders have been selected yet, `phone_list_files` and `phone_recent_files` reply with: "No phone
+folders have been selected. Ask the owner to tap Add folder in the PhoneBox app."
+
+## Settings › General › Fetch phone files
+
+- **Reported save folder (host path)** (`phoneFetch.reportedBaseDir`): the path to report to Claude for saved
+  files. Leave empty to report the real save path. Set this when the agent and the MCP client (Claude) see the
+  same saved files under different paths — for example, the agent runs in a container and saves to
+  `/config/phone-files/...`, while Claude on the host reaches the same files at a bind-mounted host path. Only the
+  path reported in `phone_get_file` responses changes; the file is still saved at the agent's own configured
+  location.
+
+## Settings › Display
+
+- **Show system bars** (`display.showSystemBars`): keeps the phone's status and navigation bars visible instead
+  of hiding them full-screen. Off by default.
+
 ## Selecting a folder on the phone
 
 The phone-files widget's "Add folder" button opens Android's folder picker. On Android 11 and above, Android refuses

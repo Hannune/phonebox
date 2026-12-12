@@ -117,6 +117,8 @@ class MainActivity : Activity(), SensorEventListener {
     }
     @Volatile private var resumed = false
     @Volatile private var volumeKeysFlipPages = true
+    /** display.showSystemBars from the agent; false (hidden, today's behaviour) until setSystemBars says otherwise. */
+    @Volatile private var showSystemBars = false
     private val sensors by lazy { getSystemService(Context.SENSOR_SERVICE) as SensorManager? }
     private val light = LightRelay()
     private val sensorHandler = Handler(Looper.getMainLooper())
@@ -777,20 +779,48 @@ class MainActivity : Activity(), SensorEventListener {
         if (hasFocus) hideSystemUi()
     }
 
+    /** Named for the common case (hidden); display.showSystemBars flips it to show the bars instead, without a restart. */
     @Suppress("DEPRECATION")
     private fun hideSystemUi() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
             window.insetsController?.let {
-                it.hide(WindowInsets.Type.systemBars())
-                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if (showSystemBars) {
+                    it.show(WindowInsets.Type.systemBars())
+                } else {
+                    it.hide(WindowInsets.Type.systemBars())
+                    it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
             }
+        } else if (showSystemBars) {
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
         } else {
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
                 View.SYSTEM_UI_FLAG_FULLSCREEN
         }
+        if (hasWeb) applySystemBarsPadding()
+    }
+
+    /** With the bars shown, the WebView is padded by their insets so the page is not drawn under them; with the
+     *  bars hidden (edge-to-edge, today's behaviour) the padding is removed. The listener reads [showSystemBars]
+     *  itself on every dispatch (not just when first attached), so a later rotation or insets change after the
+     *  flag goes back to hidden does not re-apply a stale padding. */
+    @Suppress("DEPRECATION")
+    private fun applySystemBarsPadding() {
+        web.setOnApplyWindowInsetsListener { v, insets ->
+            if (!showSystemBars) {
+                v.setPadding(0, 0, 0, 0)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                v.setPadding(0, bars.top, 0, bars.bottom)
+            } else {
+                v.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
+            }
+            insets
+        }
+        web.requestApplyInsets()
     }
 
     /**
@@ -1516,6 +1546,19 @@ class MainActivity : Activity(), SensorEventListener {
                     else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 }
                 if (requestedOrientation != want) requestedOrientation = want
+            }
+        }
+
+        /** display.showSystemBars: true shows the status/navigation bars (and pads the page below/above them),
+         *  false (default, also an agent too old to send this) hides them as before. Takes effect immediately. */
+        @JavascriptInterface
+        fun setSystemBars(key: String, show: Boolean) {
+            if (!ok(key)) return
+            runOnUiThread {
+                if (showSystemBars != show) {
+                    showSystemBars = show
+                    hideSystemUi()
+                }
             }
         }
 

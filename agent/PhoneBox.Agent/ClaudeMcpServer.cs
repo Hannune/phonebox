@@ -122,7 +122,7 @@ internal sealed class ClaudeMcpServer
             if (!response.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
                 return ToolError("Invalid agent response");
             return ToolText(string.Join("\n", items.EnumerateArray().Select(item =>
-                $"{String(item, "name")} | {Number(item, "size")} bytes | {String(item, "mtime")} | {String(item, "kind")} | {String(item, "path")}")));
+                $"{String(item, "name")} | {Number(item, "size")} bytes | {Mtime(item)} | {String(item, "kind")} | {String(item, "path")}")));
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
         {
@@ -136,6 +136,11 @@ internal sealed class ClaudeMcpServer
 
     private static string String(JsonElement obj, string key) => obj.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
     private static string Number(JsonElement obj, string key) => obj.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetRawText() : "0";
+    private static string Mtime(JsonElement item) =>
+        item.TryGetProperty("mtime", out var value) && value.ValueKind == JsonValueKind.Number &&
+        value.TryGetInt64(out var ms) && ms > 0
+            ? DateTimeOffset.FromUnixTimeMilliseconds(ms).ToLocalTime().ToString("yyyy-MM-ddTHH:mm:ss")
+            : "unknown";
     private static object ToolText(string text) => new { content = new[] { new { type = "text", text } } };
     private static object ToolError(string message) => new { isError = true, content = new[] { new { type = "text", text = message } } };
     private static object Error(JsonElement? id, int code, string message) => new { jsonrpc = "2.0", id, error = new { code, message } };

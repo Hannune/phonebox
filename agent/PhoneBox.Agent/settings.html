@@ -1056,6 +1056,8 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
           <span class="hint" data-i18n="s.display.orientationHint">You design pages in landscape; in portrait the panel arranges the widgets by itself, top to bottom. Tablets use the same pages, just bigger.</span></div>
         <label class="check"><input type="checkbox" data-bind="display.tabletRows" id="tabletRowsOpt"> <span data-i18n="s.display.tabletRows">More rows on a tablet</span></label>
         <span class="hint" style="display:block;margin:-4px 0 10px" data-i18n="s.display.tabletRowsHint">A landscape tablet keeps the 12 columns and gets more rows (about 8 to 10, from its screen), so a page holds more widgets; upright, it packs 12 across. Widgets below the top 6 rows show only on a tablet: a phone leaves them out without a sign. Update the PhoneBox app on the tablet first, as an older app squeezes those widgets onto extra rows.</span>
+        <label class="check"><input type="checkbox" data-bind="display.showSystemBars" id="showSystemBarsOpt"> <span data-i18n="s.display.showSystemBars">Show system bars</span></label>
+        <span class="hint" style="display:block;margin:-4px 0 10px" data-i18n="s.display.showSystemBarsHint">Keep the phone's status and navigation bars visible.</span>
         <div class="field" style="max-width:420px"><label for="weekStart" data-i18n="s.display.weekStart">First day of the week</label>
           <select id="weekStart" data-bind="display.weekStart"><option value="monday" data-i18n="s.display.weekStart.monday">Monday</option><option value="sunday" data-i18n="s.display.weekStart.sunday">Sunday</option><option value="auto" data-i18n="s.display.weekStart.auto">Follow the display language</option></select></div>
           <div class="field" style="max-width:460px">
@@ -1316,6 +1318,8 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
           <div class="field"><label data-i18n="s.phoneFetch.timeoutSec">Phone response timeout (seconds)</label><input type="number" min="1" data-bind="phoneFetch.timeoutSec" data-type="int"></div>
           <div class="field"><label data-i18n="s.phoneFetch.recentMax">Maximum recent files</label><input type="number" min="1" data-bind="phoneFetch.recentMax" data-type="int"></div>
           <div class="field"><label data-i18n="s.phoneFetch.saveDir">Save folder (relative to agent settings)</label><input type="text" data-bind="phoneFetch.saveDir"></div>
+          <div class="field"><label data-i18n="s.phoneFetch.reportedBaseDir">Reported save folder (host path)</label><input type="text" data-bind="phoneFetch.reportedBaseDir">
+            <span class="hint" data-i18n="s.phoneFetch.reportedBaseDirHint">Path to report to Claude for saved files (host path). Leave empty to report the real path.</span></div>
         </div>
         <p class="hint" style="margin:4px 0 0" data-i18n="s.claude.timeoutReinstall">Each hook keeps the seconds it was installed with: after changing them, remove the hook and install it again.</p>
 

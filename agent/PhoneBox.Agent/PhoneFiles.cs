@@ -55,6 +55,21 @@ internal sealed class PhoneFiles
 
     private static PhoneFileResult Fail(string reason, string message) => new(false, reason, message);
 
+    internal const string NoFoldersMessage = "No phone folders have been selected. Ask the owner to tap Add folder in the PhoneBox app.";
+
+    /// <summary>The path to report to Claude for a saved file, substituting <see cref="PhoneFetchConfig.ReportedBaseDir"/>
+    /// for the agent's own save folder when set (for example, a container path vs. the host path Claude runs under);
+    /// the actual file on disk is unaffected.</summary>
+    public string ReportSavedPath(string savedPath)
+    {
+        var c = _config.Get().PhoneFetch;
+        if (string.IsNullOrWhiteSpace(c.ReportedBaseDir)) return savedPath;
+        var actualBase = Destination(c.SaveDir);
+        return savedPath.StartsWith(actualBase, StringComparison.Ordinal)
+            ? c.ReportedBaseDir.TrimEnd('/', '\\') + savedPath[actualBase.Length..]
+            : savedPath;
+    }
+
     public async Task<PhoneFileResult> AskAsync(string op, string folder, string path, string kind, int count, CancellationToken aborted)
     {
         var c = _config.Get().PhoneFetch;
@@ -70,9 +85,9 @@ internal sealed class PhoneFiles
             if (!c.Enabled) return result = Fail("disabled", "Phone file access is turned off.");
             if (!c.PhoneEnabled) return result = Fail("disabled", "Phone file access is turned off.");
             if (!_connected()) return result = Fail("unreachable", "The phone is not connected.");
+            if (op != "get" && c.Folders.Count == 0) return result = Fail("no_folders", NoFoldersMessage);
             if (op == "list" && string.IsNullOrEmpty(folder))
                 return result = new PhoneFileResult(true, Items: c.Folders.Select(f => new PhoneFileItem(f.Uri, f.Label, 0, 0, "folder")).ToList());
-            if (op != "get" && c.Folders.Count == 0) return result = Fail("no_folders", "No phone folders have been selected.");
             if (op == "list" && !c.Folders.Any(f => f.Uri == folder))
                 return result = Fail("no_folders", "The selected phone folder is not allowed.");
             if (op == "recent")
@@ -187,7 +202,7 @@ internal sealed class PhoneFiles
         "too-big" => ("too-big", "The file is too large."),
         "outside-disabled" => ("outside-disabled", "The phone has turned off access to files outside the selected folders."),
         "outside-no-permission" => ("outside-no-permission", "The phone has not granted access to all files."),
-        "no-folders" => ("no_folders", "No phone folders have been selected."),
+        "no-folders" => ("no_folders", NoFoldersMessage),
         "not-allowed" => op == "get"
             ? ("outside-folder", "The requested file is outside the selected folders.")
             : ("no_folders", "The selected phone folder is not allowed."),

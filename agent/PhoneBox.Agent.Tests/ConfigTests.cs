@@ -810,6 +810,13 @@ public class ConfigTests
     }
 
     [Fact]
+    public void ShowSystemBarsIsOffByDefaultAndKeptWhenOn()
+    {
+        Assert.False(Load("{}").Display.ShowSystemBars);
+        Assert.True(Load("""{ "display": { "showSystemBars": true } }""").Display.ShowSystemBars);
+    }
+
+    [Fact]
     public void MoreRowsOnATabletIsOffByDefaultAndKeptWhenOn()
     {
         Assert.False(Load("{}").Display.TabletRows);

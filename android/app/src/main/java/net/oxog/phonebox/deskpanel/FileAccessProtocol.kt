@@ -45,6 +45,18 @@ object FileAccessProtocol {
         return Request(req, op, folder, path, count, chunk, maxBytes)
     }
 
+    /** Extensions Android's own tables get wrong or skip (`m4a` reported as `audio/mpeg` by some SAF providers,
+     *  `audio/mp4`/`video/mp4` missing from older system tables): checked ahead of both the system MimeTypeMap and
+     *  whatever a provider reported, for a path inside or outside a registered folder alike. Null for an extension
+     *  not listed here, so the caller's own answer (provider or system table) stands unchanged. */
+    private val mimeOverrides = mapOf(
+        "m4a" to "audio/mp4", "m4b" to "audio/mp4",
+        "aac" to "audio/aac", "opus" to "audio/opus",
+        "mp4" to "video/mp4", "m4v" to "video/mp4",
+    )
+
+    fun mimeOverride(extension: String): String? = mimeOverrides[extension.lowercase()]
+
     fun kind(mime: String?): String = when {
         mime == null -> "other"
         mime.startsWith("text/", true) || mime.equals("application/json", true) || mime.equals("application/xml", true) ||

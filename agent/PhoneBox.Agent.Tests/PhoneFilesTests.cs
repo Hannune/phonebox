@@ -43,7 +43,7 @@ public sealed class PhoneFilesTests
     [InlineData("get", "not_found", "not-found", "The file was not found on the phone.")]
     [InlineData("get", "too-big", "too-big", "The file is too large.")]
     [InlineData("get", "too_big", "too-big", "The file is too large.")]
-    [InlineData("list", "no-folders", "no_folders", "No phone folders have been selected.")]
+    [InlineData("list", "no-folders", "no_folders", "No phone folders have been selected. Ask the owner to tap Add folder in the PhoneBox app.")]
     [InlineData("list", "not-allowed", "no_folders", "The selected phone folder is not allowed.")]
     [InlineData("get", "not-allowed", "outside-folder", "The requested file is outside the selected folders.")]
     [InlineData("get", "outside-disabled", "outside-disabled", "The phone has turned off access to files outside the selected folders.")]
@@ -80,6 +80,41 @@ public sealed class PhoneFilesTests
     [InlineData("a\\b.txt")]
     public void UnsafeNamesAreRejected(string name) => Assert.False(PhoneFiles.IsSafeName(name));
 
+    [Fact]
+    public async Task ListingWithoutFoldersFailsInsteadOfReturningAnEmptyList()
+    {
+        var s = new Setup(noFolders: true);
+        var result = await s.Files.AskAsync("list", "", "", "", 0, CancellationToken.None);
+        Assert.False(result.Ok);
+        Assert.Equal("no_folders", result.Reason);
+        Assert.Equal(PhoneFiles.NoFoldersMessage, result.Message);
+    }
+
+    [Fact]
+    public async Task RecentWithoutFoldersFails()
+    {
+        var s = new Setup(noFolders: true);
+        var result = await s.Files.AskAsync("recent", "", "", "", 0, CancellationToken.None);
+        Assert.False(result.Ok);
+        Assert.Equal("no_folders", result.Reason);
+    }
+
+    [Fact]
+    public void ReportSavedPathKeepsTheRealPathWhenNotConfigured()
+    {
+        var s = new Setup();
+        var real = Path.Combine(s.Root, "received", "a.txt");
+        Assert.Equal(real, s.Files.ReportSavedPath(real));
+    }
+
+    [Fact]
+    public void ReportSavedPathSubstitutesTheConfiguredBaseDir()
+    {
+        var s = new Setup(reportedBaseDir: "/home/user/phone-files");
+        var real = Path.Combine(s.Root, "received", "a.txt");
+        Assert.Equal("/home/user/phone-files" + real[(s.Root.Length + "/received".Length)..], s.Files.ReportSavedPath(real));
+    }
+
     private sealed class Setup
     {
         public readonly string Root = Path.Combine(Path.GetTempPath(), "phone-files-test-" + Guid.NewGuid().ToString("N"));
@@ -88,15 +123,21 @@ public sealed class PhoneFilesTests
         public readonly ApprovalStore Approvals;
         public readonly PhoneFiles Files;
 
-        public Setup(long max = 100, bool phoneEnabled = true, bool outsideAllowed = false, bool outsideHasPermission = false)
+        public Setup(long max = 100, bool phoneEnabled = true, bool outsideAllowed = false, bool outsideHasPermission = false,
+            bool noFolders = false, string reportedBaseDir = "")
         {
             Directory.CreateDirectory(Root);
             Config = new ConfigStore(Path.Combine(Root, "config.json"));
             File.WriteAllText(Path.Combine(Root, "config.json"), JsonSerializer.Serialize(new
             {
-                phoneFetch = new { enabled = true, folders = new[] { new { uri = "content://tree", label = "Documents", root = "/Documents" } },
+                phoneFetch = new
+                {
+                    enabled = true,
+                    folders = noFolders ? Array.Empty<object>() : new object[] { new { uri = "content://tree", label = "Documents", root = "/Documents" } },
                     saveDir = "received", maxFileBytes = max, timeoutSec = 2, approvalTimeoutSec = 1,
-                    phoneEnabled, phoneOutsideAllowed = outsideAllowed, phoneOutsideHasPermission = outsideHasPermission }
+                    phoneEnabled, phoneOutsideAllowed = outsideAllowed, phoneOutsideHasPermission = outsideHasPermission,
+                    reportedBaseDir
+                }
             }));
             Approvals = new ApprovalStore(new PushStore(NullLogger<PushStore>.Instance, Path.Combine(Root, "push.json")),
                 NullLogger<ApprovalStore>.Instance, Config);

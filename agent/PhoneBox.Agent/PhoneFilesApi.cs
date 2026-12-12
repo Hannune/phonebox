@@ -101,7 +101,7 @@ internal static class PhoneFilesApi
             var count = root.TryGetProperty("count", out var n) && n.TryGetInt32(out var parsed) ? parsed : 0;
             var result = await files.AskAsync(op, Str(root, "folder"), Str(root, "path"), Str(root, "kind"), count, ctx.RequestAborted);
             return result.Ok ? op == "get"
-                ? Results.Json(new { ok = true, savedPath = result.SavedPath, name = result.Name, size = result.Size, mime = result.Mime, text = result.Text })
+                ? Results.Json(new { ok = true, savedPath = files.ReportSavedPath(result.SavedPath), name = result.Name, size = result.Size, mime = result.Mime, text = result.Text })
                 : Results.Json(new { ok = true, items = result.Items ?? [] })
                 : Results.Json(new { ok = false, reason = result.Reason, message = result.Message });
         }

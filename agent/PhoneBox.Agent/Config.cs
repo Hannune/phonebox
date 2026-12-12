@@ -504,6 +504,8 @@ public sealed class DisplayConfig
     /// page holds more widgets. Off by default: turning it on changes how an arranged tablet looks.
     /// </summary>
     public bool TabletRows { get; set; }
+    /// <summary>Keep the phone's status and navigation bars visible instead of hiding them full-screen.</summary>
+    public bool ShowSystemBars { get; set; }
     /// <summary>default, amoled, midnight, warm, graphite, white, instrument, terminal, neumorphism or depth.</summary>
     public string Theme { get; set; } = "default";
     /// <summary>Reduce motion and fast widget refreshes on e-ink displays.</summary>
@@ -640,6 +642,10 @@ public sealed class PhoneFetchConfig
     public int RecentMax { get; set; } = 20;
     /// <summary>Optional URL to forward a completed file to.</summary>
     public string ForwardUrl { get; set; } = "";
+    /// <summary>Path to report to Claude for saved files (host path), replacing the agent's own saved-file folder
+    /// in MCP responses when the agent runs somewhere other than the host (for example in a container). The
+    /// actual save location on disk is unaffected. Empty reports the real path.</summary>
+    public string ReportedBaseDir { get; set; } = "";
     /// <summary>Token sent only to the forwarding endpoint.</summary>
     public string ForwardToken { get; set; } = "";
 

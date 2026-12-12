@@ -62,6 +62,21 @@ public class ClaudeMcpServerTests
     }
 
     [Fact]
+    public async Task ListFilesFormatsMtimeAsALocalTimestampAndUnknownWhenMissing()
+    {
+        Task<JsonElement> Post(string path, JsonElement body, CancellationToken ct) =>
+            Task.FromResult(JsonSerializer.Deserialize<JsonElement>(
+                """{"ok":true,"items":[{"name":"a.txt","size":1,"mtime":1700000000000,"kind":"text","path":"p1"},{"name":"b.txt","size":2,"mtime":0,"kind":"text","path":"p2"}]}"""));
+        var lines = await ExchangeAsync("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"phone_list_files","arguments":{}}}""" + "\n", Post);
+        using var doc = JsonDocument.Parse(Assert.Single(lines));
+        var text = doc.RootElement.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!;
+        var rows = text.Split('\n');
+        Assert.DoesNotContain(" |  |", rows[0]); // no empty mtime field
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1700000000000).ToLocalTime().ToString("yyyy-MM-ddTHH:mm:ss"), rows[0].Split(" | ")[2]);
+        Assert.Equal("unknown", rows[1].Split(" | ")[2]);
+    }
+
+    [Fact]
     public async Task AgentFailureIsToolErrorAndServerContinues()
     {
         var lines = await ExchangeAsync("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"phone_list_files","arguments":{}}}""" + "\n" +

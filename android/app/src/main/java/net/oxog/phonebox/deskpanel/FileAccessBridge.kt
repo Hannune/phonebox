@@ -107,7 +107,8 @@ class FileAccessBridge(private val context: Context, private val link: AgentLink
         if (item.mime == DocumentsContract.Document.MIME_TYPE_DIR) { error(request.req, "not-found"); return }
         if (item.size < 0) { error(request.req, "read-failed"); return }
         val input = context.contentResolver.openInputStream(uri) ?: run { error(request.req, "not-found"); return }
-        sendFile(request, input, item.size, item.name, item.mime)
+        val mime = FileAccessProtocol.mimeOverride(item.name.substringAfterLast('.', "")) ?: item.mime
+        sendFile(request, input, item.size, item.name, mime)
     }
 
     /** Only reached when [FileAccessProtocol.allowed] already found the path outside every registered SAF folder;
@@ -120,7 +121,8 @@ class FileAccessBridge(private val context: Context, private val link: AgentLink
         if (!file.isFile) { error(request.req, "not-found"); return }
         val size = file.length()
         val extension = file.extension.lowercase()
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+        val mime = FileAccessProtocol.mimeOverride(extension)
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
         sendFile(request, FileInputStream(file), size, file.name, mime)
     }
 

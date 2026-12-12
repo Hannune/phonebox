@@ -44,6 +44,18 @@ class FileAccessTest {
         assertEquals("other", FileAccessProtocol.kind("application/pdf"))
     }
 
+    @Test fun overridesKnownAudioAndVideoExtensions() {
+        assertEquals("audio/mp4", FileAccessProtocol.mimeOverride("m4a"))
+        assertEquals("audio/mp4", FileAccessProtocol.mimeOverride("M4A"))
+        assertEquals("audio/mp4", FileAccessProtocol.mimeOverride("m4b"))
+        assertEquals("audio/aac", FileAccessProtocol.mimeOverride("aac"))
+        assertEquals("audio/opus", FileAccessProtocol.mimeOverride("opus"))
+        assertEquals("video/mp4", FileAccessProtocol.mimeOverride("mp4"))
+        assertEquals("video/mp4", FileAccessProtocol.mimeOverride("m4v"))
+        assertNull(FileAccessProtocol.mimeOverride("pdf"))
+        assertNull(FileAccessProtocol.mimeOverride(""))
+    }
+
     @Test fun checksAllowedPrefix() {
         val folder = "content://provider/tree/primary%3AFiles"
         assertTrue(FileAccessProtocol.allowed("$folder/document/primary%3AFiles%2Fa.txt", listOf(folder)))

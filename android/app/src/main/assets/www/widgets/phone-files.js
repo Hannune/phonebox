@@ -14,13 +14,14 @@ W['phone-files'] = {
     toggle.type = 'checkbox';
     const outsideToggle = h('input');
     outsideToggle.type = 'checkbox';
-    const list = h('div', 'pf-list');
-    const add = h('button', 'btn', tp('Add folder'));
+    const list = h('div', 'pfl-list');
+    const emptyNote = h('div', 'pfl-empty', tp('No folders selected. Tap Add folder to choose a folder.'));
+    const add = h('button', 'pfl-add', tp('Add folder'));
     add.type = 'button';
     box.append(h('div', 'w-head', h('span', 's-label', o.title || tp('Phone files'))),
-      h('label', 'pf-toggle', toggle, tp('Allow the computer to request files')),
-      h('label', 'pf-toggle', outsideToggle, tp('Also allow files outside the selected folders, with my permission each time')),
-      list, add);
+      h('label', 'pfl-toggle', toggle, h('span', null, tp('Allow the computer to request files'))),
+      h('label', 'pfl-toggle', outsideToggle, h('span', null, tp('Also allow files outside the selected folders, with my permission each time'))),
+      emptyNote, list, add);
     let last = '';
     const refresh = () => {
       const state = native('fileAccessState');
@@ -30,8 +31,10 @@ W['phone-files'] = {
       try { value = JSON.parse(state); } catch (_) { return; }
       toggle.checked = !!value.enabled;
       outsideToggle.checked = !!value.outsideEnabled;
-      list.replaceChildren(...(value.folders || []).map((folder) => {
-        const remove = h('button', 'btn', tp('Remove'));
+      const folders = value.folders || [];
+      emptyNote.hidden = folders.length > 0;
+      list.replaceChildren(...folders.map((folder) => {
+        const remove = h('button', 'pfl-remove', tp('Remove'));
         remove.type = 'button';
         remove.addEventListener('click', () => {
           haptic();
@@ -39,7 +42,7 @@ W['phone-files'] = {
           last = '';
           refresh();
         });
-        return h('div', 'pf-folder', h('span', null, folder.label || folder.root || folder.uri), remove);
+        return h('div', 'pfl-folder', h('span', null, folder.label || folder.root || folder.uri), remove);
       }));
     };
     toggle.addEventListener('change', () => {
