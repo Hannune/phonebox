@@ -22,6 +22,12 @@
          notice is tapped, with the APK the agent checked; Android asks the user to allow it and to confirm each install -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Phone files widget's "allow files outside the selected folders" switch only: Android 11+ needs the
+         all-files special permission (granted on its own settings screen, never silently); 10 and below use the
+         ordinary runtime read permission instead. Both are asked for only when that switch is turned on. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+
     <!-- Android 11+: the speech recognizer and optional text-to-speech engine have to be visible to the app -->
     <queries>
         <!-- the apps that can be switched on for the Mac (launchable apps only; no all-packages permission) -->

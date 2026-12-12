@@ -642,6 +642,15 @@ public sealed class PhoneFetchConfig
     public string ForwardUrl { get; set; } = "";
     /// <summary>Token sent only to the forwarding endpoint.</summary>
     public string ForwardToken { get; set; } = "";
+
+    /// <summary>Reported by the phone's own state push, not a setting here; true unless the phone is known to have
+    /// its file-access switch off. Defaults to true so a phone that has not pushed yet is not blocked by this
+    /// alone, the way <see cref="Enabled"/> above (this computer's own switch) legitimately can.</summary>
+    public bool PhoneEnabled { get; set; } = true;
+    /// <summary>Reported by the phone; true only once its "allow files outside the selected folders" switch is on.</summary>
+    public bool PhoneOutsideAllowed { get; set; } = false;
+    /// <summary>Reported by the phone; true only once it holds the OS permission that outside-folder requests need.</summary>
+    public bool PhoneOutsideHasPermission { get; set; } = false;
 }
 
 public sealed class ClaudeConfig

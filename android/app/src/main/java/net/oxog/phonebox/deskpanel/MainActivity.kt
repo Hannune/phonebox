@@ -925,6 +925,8 @@ class MainActivity : Activity(), SensorEventListener {
                 if (it.moveToFirst()) it.getString(0) else null
             } ?: root.substringAfterLast(':')
             FileAccessPrefs.add(applicationContext, FileAccessPrefs.Folder(uri.toString(), label, root.replace(':', '/')))
+            FileAccessPrefs.setEnabled(applicationContext, true) // picking a folder is the clearest sign the owner wants it shared
+            FileAccessService.sync(applicationContext)
             FileAccessService.foldersChanged(applicationContext)
         } catch (_: Exception) { Toast.makeText(this, "Could not read the selected folder", Toast.LENGTH_SHORT).show() }
     }
@@ -932,7 +934,8 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onResume() {
         super.onResume()
         ClipboardService.sync(applicationContext) // Phone bridge: starts, stops or reconnects it to match the switch
-        if (FileAccessPrefs.pruneLostPermissions(applicationContext)) FileAccessService.foldersChanged(applicationContext)
+        if (FileAccessPrefs.pruneLostPermissions(applicationContext) or FileAccessPrefs.outsidePermissionChanged(applicationContext))
+            FileAccessService.foldersChanged(applicationContext) // also covers coming back from the all-files settings screen
         FileAccessService.sync(applicationContext)
         if (!hasWeb) return
         resumed = true
@@ -1165,6 +1168,29 @@ class MainActivity : Activity(), SensorEventListener {
             if (!ok(key)) return
             FileAccessPrefs.setEnabled(applicationContext, on)
             FileAccessService.sync(applicationContext)
+            // Turning it on reports state once the service's own stream starts; turning it off never would
+            // otherwise, leaving the paired computer's cache saying "on" until it tries a request and times out.
+            if (!on) FileAccessService.foldersChanged(applicationContext)
+        }
+
+        /** Turning this on only asks for the OS permission; the switch itself stays on even if the owner backs out of
+         *  that screen without granting it, so [FileAccessPrefs.hasOutsidePermission] is checked live every time an
+         *  outside-folder request arrives rather than trusted from this moment. */
+        @JavascriptInterface
+        fun fileAccessSetOutsideEnabled(key: String, on: Boolean) {
+            if (!ok(key)) return
+            FileAccessPrefs.setOutsideEnabled(applicationContext, on)
+            if (on && !FileAccessPrefs.hasOutsidePermission(applicationContext)) {
+                runOnUiThread {
+                    if (destroyed) return@runOnUiThread
+                    try {
+                        if (Build.VERSION.SDK_INT >= 30) startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            android.net.Uri.parse("package:$packageName")))
+                        else requestPermissions(arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE), FILE_ACCESS_OUTSIDE_PERMISSION)
+                    } catch (_: Exception) {}
+                }
+            }
+            FileAccessService.foldersChanged(applicationContext)
         }
 
         @JavascriptInterface
@@ -1628,6 +1654,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     companion object {
         private const val FILE_ACCESS_PICK_TREE = 7301
+        private const val FILE_ACCESS_OUTSIDE_PERMISSION = 7302
         private const val ASSET_HOST = "appassets.androidplatform.net"
         private const val PANEL_ORIGIN = "http://$ASSET_HOST"
         private const val STORAGE_MOVED = "storage-moved-to-http"

@@ -4,7 +4,7 @@ import java.net.URLEncoder
 
 /** Wire rules that can be checked by local JVM tests without Android. */
 object FileAccessProtocol {
-    data class Request(val req: String, val op: String, val folder: String?, val path: String?, val count: Int?, val chunk: Int)
+    data class Request(val req: String, val op: String, val folder: String?, val path: String?, val count: Int?, val chunk: Int, val maxBytes: Long?)
     const val DEFAULT_CHUNK = 1_048_576
     const val MAX_CHUNK = 1_048_576
 
@@ -41,7 +41,8 @@ object FileAccessProtocol {
         val count = (values["count"] as? Number)?.toInt()
         val chunk = (values["chunk"] as? Number)?.toInt() ?: DEFAULT_CHUNK
         if (chunk < 1 || chunk > MAX_CHUNK) return null
-        return Request(req, op, folder, path, count, chunk)
+        val maxBytes = (values["maxBytes"] as? Number)?.toLong()
+        return Request(req, op, folder, path, count, chunk, maxBytes)
     }
 
     fun kind(mime: String?): String = when {
@@ -55,6 +56,17 @@ object FileAccessProtocol {
     }
 
     fun allowed(path: String, folders: Collection<String>): Boolean = folders.any { it.isNotEmpty() && path.startsWith(it) }
+
+    /** The reason to refuse a "get" path already found outside every registered folder, or null to go ahead and
+     *  read it; kept Android-free so the owner-switch/permission precedence is checked by a plain JVM test. */
+    fun outsideDecision(outsideEnabled: Boolean, hasOutsidePermission: Boolean): String? = when {
+        !outsideEnabled -> "outside-disabled"
+        !hasOutsidePermission -> "outside-no-permission"
+        else -> null
+    }
+
+    /** The PC's own [Request.maxBytes] wins when it sent one; [fallback] only covers an older PC build that never did. */
+    fun tooBig(size: Long, requestMaxBytes: Long?, fallback: Long): Boolean = size > (requestMaxBytes ?: fallback)
 
     fun chunkCount(total: Long, chunk: Int): Long {
         require(total >= 0 && chunk > 0)

@@ -25,6 +25,11 @@ internal static class PhoneFilesApi
                 var (current, version) = cfg.GetLive();
                 var copy = JsonSerializer.Deserialize<AgentConfig>(JsonSerializer.Serialize(current, ConfigStore.WriteOpts), ConfigStore.ReadOpts)!;
                 copy.PhoneFetch.Folders = folders;
+                // The phone sends its own switch and permission state with every folder push, even while its file
+                // access switch is off, so this agent never has to guess from a stale cache (see PhoneFiles.AskAsync).
+                copy.PhoneFetch.PhoneEnabled = Bool(doc.RootElement, "enabled", true);
+                copy.PhoneFetch.PhoneOutsideAllowed = Bool(doc.RootElement, "outsideEnabled", false);
+                copy.PhoneFetch.PhoneOutsideHasPermission = Bool(doc.RootElement, "outsidePermission", false);
                 var error = cfg.Save(JsonSerializer.Serialize(copy, ConfigStore.WriteOpts), version);
                 return error is null ? Results.Ok() : Results.Conflict(new { reason = error });
             }
@@ -57,6 +62,10 @@ internal static class PhoneFilesApi
                 ? Results.Ok() : Results.BadRequest();
         });
     }
+
+    private static bool Bool(JsonElement body, string key, bool fallback) =>
+        body.ValueKind == JsonValueKind.Object && body.TryGetProperty(key, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? v.GetBoolean() : fallback;
 
     internal static List<PhoneFetchFolder>? ParseFolders(JsonElement body)
     {

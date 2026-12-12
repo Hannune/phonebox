@@ -65,20 +65,29 @@ internal sealed class PhoneFiles
         string? req = null;
         try
         {
+            // "disabled" covers both switches: this computer's own (c.Enabled) and the phone's own, the latter
+            // reported by the phone's state push (PhoneFilesApi) instead of guessed from a 90-second silence.
             if (!c.Enabled) return result = Fail("disabled", "Phone file access is turned off.");
-            if (c.Folders.Count == 0) return result = Fail("no_folders", "No phone folders have been selected.");
-            if (!_connected()) return result = Fail("phone_disconnected", "The phone is not connected.");
+            if (!c.PhoneEnabled) return result = Fail("disabled", "Phone file access is turned off.");
+            if (!_connected()) return result = Fail("unreachable", "The phone is not connected.");
             if (op == "list" && string.IsNullOrEmpty(folder))
                 return result = new PhoneFileResult(true, Items: c.Folders.Select(f => new PhoneFileItem(f.Uri, f.Label, 0, 0, "folder")).ToList());
+            if (op != "get" && c.Folders.Count == 0) return result = Fail("no_folders", "No phone folders have been selected.");
             if (op == "list" && !c.Folders.Any(f => f.Uri == folder))
                 return result = Fail("no_folders", "The selected phone folder is not allowed.");
             if (op == "recent")
             {
                 count = Math.Clamp(count, 1, Math.Max(1, c.RecentMax));
             }
-            if (op == "get" && string.IsNullOrWhiteSpace(path)) return result = Fail("not_found", "A file path is required.");
+            if (op == "get" && string.IsNullOrWhiteSpace(path)) return result = Fail("not-found", "The file was not found on the phone.");
             if (op == "get" && !inside)
             {
+                // The phone, not a human at the PC, decides whether this is even possible: its last reported state
+                // (pushed on every folder, switch or permission change) says so before anyone is asked to approve.
+                if (!c.PhoneOutsideAllowed)
+                    return result = Fail("outside-disabled", "The phone has turned off access to files outside the selected folders.");
+                if (!c.PhoneOutsideHasPermission)
+                    return result = Fail("outside-no-permission", "The phone has not granted access to all files.");
                 approval = "waiting";
                 var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 var a = new Approval(ApprovalStore.NewId(), "Phone files", "", "Phone", "", "Get phone file", path,
@@ -86,14 +95,15 @@ internal sealed class PhoneFiles
                 using var approvalCts = CancellationTokenSource.CreateLinkedTokenSource(aborted);
                 approvalCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, c.ApprovalTimeoutSec)));
                 var answer = await _approvals.AskAsync(a, approvalCts.Token);
-                approval = answer == "allow" ? "allowed" : "denied";
-                if (answer != "allow") return result = Fail("user_denied", "The phone file request was not approved.");
+                if (answer == "allow") approval = "allowed";
+                else if (answer is null) { approval = "timeout"; return result = Fail("timeout", "The phone did not answer in time."); }
+                else { approval = "denied"; return result = Fail("denied", "The phone file request was not approved."); }
             }
             req = Guid.NewGuid().ToString("N")[..12];
             var directory = Destination(c.SaveDir);
             var pending = new Pending(op, directory);
             if (!_pending.TryAdd(req, pending)) return result = Fail("failed", "Could not start the phone request.");
-            _bridge.Publish("phone-files", JsonSerializer.Serialize(new { req, op, folder, path, kind, count, chunk = ChunkBytes }), null);
+            _bridge.Publish("phone-files", JsonSerializer.Serialize(new { req, op, folder, path, kind, count, chunk = ChunkBytes, maxBytes = c.MaxFileBytes }), null);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(aborted);
             timeout.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, c.TimeoutSec)));
             try { result = await pending.Done.Task.WaitAsync(timeout.Token); }
@@ -135,8 +145,8 @@ internal sealed class PhoneFiles
             if (p.Done.Task.IsCompleted) return false;
             if (body.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String)
             {
-                var reason = ErrorReason(error.GetString());
-                p.Done.TrySetResult(Fail(reason, reason == "not_found" ? "The file was not found on the phone." : "The phone could not list files."));
+                var (reason, message) = ErrorReason(p.Op, error.GetString());
+                p.Done.TrySetResult(Fail(reason, message));
                 return true;
             }
             if (p.Op == "get")
@@ -162,10 +172,28 @@ internal sealed class PhoneFiles
         "too-big" or "too_big" => "too-big",
         "no-folders" or "no_folders" => "no-folders",
         "read-failed" or "read_failed" => "read-failed",
+        "outside-disabled" => "outside-disabled",
+        "outside-no-permission" => "outside-no-permission",
         _ => null
     };
 
-    internal static string ErrorReason(string? error) => NormalizePhoneError(error) == "not-found" ? "not_found" : "failed";
+    /// <summary>Maps a wire error from the phone to the PC-facing reason and message; <paramref name="op"/>
+    /// distinguishes "not-allowed" meaning a get request landed outside every selected folder (an
+    /// <c>outside-folder</c> fallback, since the phone normally answers those with the two reasons above instead)
+    /// from the same wire error on a list/recent request, which just names an unregistered folder.</summary>
+    internal static (string Reason, string Message) ErrorReason(string op, string? error) => NormalizePhoneError(error) switch
+    {
+        "not-found" => ("not-found", "The file was not found on the phone."),
+        "too-big" => ("too-big", "The file is too large."),
+        "outside-disabled" => ("outside-disabled", "The phone has turned off access to files outside the selected folders."),
+        "outside-no-permission" => ("outside-no-permission", "The phone has not granted access to all files."),
+        "no-folders" => ("no_folders", "No phone folders have been selected."),
+        "not-allowed" => op == "get"
+            ? ("outside-folder", "The requested file is outside the selected folders.")
+            : ("no_folders", "The selected phone folder is not allowed."),
+        "read-failed" => ("read_failed", "The phone could not read the file."),
+        _ => ("failed", "The phone could not list files."),
+    };
 
     public async Task<bool> ReceiveChunkAsync(string req, int index, long total, string name, bool last, Stream body, CancellationToken ct)
     {
@@ -182,7 +210,7 @@ internal sealed class PhoneFiles
         {
             if (p.Done.Task.IsCompleted) return false;
             if (!IsSafeName(name)) { p.Done.TrySetResult(Fail("unsafe_name", "The phone sent an unsafe file name.")); return false; }
-            if (total > max || total < 0) { p.Done.TrySetResult(Fail("too_large", "The file is too large.")); return false; }
+            if (total > max || total < 0) { p.Done.TrySetResult(Fail("too-big", "The file is too large.")); return false; }
             if (index != p.Next || (p.Total >= 0 && (p.Total != total || p.Name != name)))
             { p.Done.TrySetResult(Fail("chunk_order", "The phone sent file chunks out of order.")); return false; }
             p.Total = total; p.Name = name;
@@ -201,12 +229,12 @@ internal sealed class PhoneFiles
             while ((n = await body.ReadAsync(buffer, ct)) > 0)
             {
                 ms.Write(buffer, 0, n);
-                if (ms.Length > ChunkBytes) { p.Done.TrySetResult(Fail("too_large", "The file chunk is too large.")); return false; }
+                if (ms.Length > ChunkBytes) { p.Done.TrySetResult(Fail("too-big", "The file chunk is too large.")); return false; }
             }
             lock (p.Gate)
             {
                 if (p.Done.Task.IsCompleted || p.Received + ms.Length > max || p.Received + ms.Length > total)
-                { p.Done.TrySetResult(Fail("too_large", "The file is too large.")); return false; }
+                { p.Done.TrySetResult(Fail("too-big", "The file is too large.")); return false; }
                 ms.Position = 0;
                 ms.CopyTo(p.Stream!);
                 p.Received += ms.Length;
