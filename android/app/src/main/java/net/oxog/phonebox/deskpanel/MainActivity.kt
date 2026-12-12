@@ -117,6 +117,17 @@ class MainActivity : Activity(), SensorEventListener {
     }
     @Volatile private var resumed = false
     @Volatile private var volumeKeysFlipPages = true
+    /** The manifest lists "density" in configChanges (so a config-only density change, such as Samsung's live
+     *  Screen zoom, does not restart the activity) but nothing here ever reads a new density: the WebView's own
+     *  View bounds do not change in pixels (same screen, same decor), so it never re-measures, and the page keeps
+     *  rendering at the old CSS-pixel scale against the new physical scale (measured on a test device: window.
+     *  innerWidth/innerHeight stayed at the old density's values while devicePixelRatio already moved, clipping
+     *  the title and the bottom of a widget off-screen). onConfigurationChanged below recreates the activity on a
+     *  real density change only, which lays the WebView out again from scratch at the right size.
+     *  Set in onCreate, not here: this class's own fields run before the activity has a Context, and resources
+     *  (a ContextWrapper method) throws on a null base then (measured: NullPointerException in MainActivity.<init>,
+     *  "Attempt to invoke ... getResources() on a null object reference"). */
+    private var lastDensityDpi = 0
     /** display.showSystemBars from the agent; false (hidden, today's behaviour) until setSystemBars says otherwise. */
     @Volatile private var showSystemBars = false
     private val sensors by lazy { getSystemService(Context.SENSOR_SERVICE) as SensorManager? }
@@ -489,6 +500,7 @@ class MainActivity : Activity(), SensorEventListener {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lastDensityDpi = resources.configuration.densityDpi
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         link = AgentLink(this)
         // once per process, not per activity, on a thread of its own: this activity's executor may be shut down before it runs
@@ -573,6 +585,12 @@ class MainActivity : Activity(), SensorEventListener {
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) = giveKey(view, url)
             override fun onPageFinished(view: WebView, url: String?) {
                 if (storageMove != 0) moveStorageStep(view, url) else giveKey(view, url)
+                // A fresh document starts with --android-system-bars-top/bottom back at the stylesheet's 0px
+                // (requestApplyInsets below only re-fires the listener if WindowInsets themselves then change,
+                // which a same-value reload or reconnect does not do), so a reload with the bars already shown
+                // would leave the page unpadded under them until some later, unrelated insets change. Re-running
+                // this after every load closes that gap without waiting for one.
+                if (hasWeb) applySystemBarsPadding()
             }
 
             // The renderer process is gone (crashed or killed for memory): this WebView cannot be used again, and
@@ -777,6 +795,14 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) hideSystemUi()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (newConfig.densityDpi != lastDensityDpi) {
+            lastDensityDpi = newConfig.densityDpi
+            recreate()
+        }
     }
 
     /** Named for the common case (hidden); display.showSystemBars flips it to show the bars instead, without a restart. */
