@@ -770,6 +770,31 @@ public class ConfigTests
     }
 
     [Fact]
+    public void PhoneFilesIsAKnownWidgetThatSurvivesNormalize()
+    {
+        Assert.True(Catalog.IsWidget("phone-files"));
+        var c = Load("""
+        { "pages": [ { "id": "p", "title": "P", "widgets": [
+            { "type": "phone-files", "x": 0, "y": 0, "w": 4, "h": 3 } ] } ] }
+        """);
+        Assert.Equal(["phone-files"], c.Pages.Single().Widgets!.Select(w => w.Type));
+    }
+
+    [Fact]
+    public void EveryWidgetHasAMinimumSizeAndAUniqueType()
+    {
+        using var doc = JsonDocument.Parse(Catalog.WidgetsJson);
+        var types = new List<string>();
+        foreach (var w in doc.RootElement.EnumerateArray())
+        {
+            Assert.True(w.TryGetProperty("minW", out _));
+            Assert.True(w.TryGetProperty("minH", out _));
+            types.Add(w.GetProperty("type").GetString()!);
+        }
+        Assert.Equal(types.Distinct(), types);
+    }
+
+    [Fact]
     public void WidgetsOnLaterRowsStayThereUntilTheMaximum()
     {
         var c = Load("""
