@@ -28,6 +28,12 @@
   --ambient: 45, 212, 191;
   --pad-l: max(14px, env(safe-area-inset-left));
   --pad-r: max(14px, env(safe-area-inset-right));
+  /* display.showSystemBars: the app sets these two (in CSS px) to the status/navigation bar height when the
+     bars are shown, and back to 0px when hidden; env(safe-area-inset-top/bottom) does not see them (that is
+     the display cutout only, not the bars), and native View padding on the WebView does not shift its
+     rendered page (measured: content stayed under the status bar with padding set). */
+  --android-system-bars-top: 0px;
+  --android-system-bars-bottom: 0px;
   color-scheme: dark;
 }
 
@@ -123,8 +129,8 @@ button { font: inherit; color: inherit; background: none; border: 0; }
   position: relative;
   scroll-snap-align: start;
   scroll-snap-stop: always;
-  padding: max(10px, var(--shift-clear-top, 0px)) var(--pad-r)
-    max(17px, var(--shift-clear-bottom, 0px)) var(--pad-l);
+  padding: max(10px, var(--shift-clear-top, 0px), var(--android-system-bars-top, 0px)) var(--pad-r)
+    max(17px, var(--shift-clear-bottom, 0px), var(--android-system-bars-bottom, 0px)) var(--pad-l);
 }
 .grid {
   height: 100%;
@@ -2568,7 +2574,7 @@ html.beat-3 .dc-mic.on { opacity: .7; }
 body.controls-top #dots { bottom: auto; top: 0; }
 body.controls-top #ptitle { top: 34px; }
 /* the space the dots need moves from the bottom to the top */
-body.controls-top .page { padding-top: max(17px, var(--shift-clear-top, 0px)); padding-bottom: 10px; }
+body.controls-top .page { padding-top: max(17px, var(--shift-clear-top, 0px), var(--android-system-bars-top, 0px)); padding-bottom: 10px; }
 /* the header stays first; the buttons come right after it, above the request */
 body.controls-top .ap-head { order: -2; }
 body.controls-top .ap-foot { order: -1; margin-bottom: 4px; }

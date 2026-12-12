@@ -786,6 +786,11 @@ class MainActivity : Activity(), SensorEventListener {
             window.setDecorFitsSystemWindows(false)
             window.insetsController?.let {
                 if (showSystemBars) {
+                    // BEHAVIOR_DEFAULT (not the swipe-transient behaviour below): shown bars must count as a
+                    // real, permanent inset - otherwise WindowInsets.getInsets(systemBars()) keeps reporting
+                    // zero for a bar that is only a transient overlay, and applySystemBarsPadding below pads
+                    // for nothing even though the bar is drawn on screen (measured: title clipped under it).
+                    it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_DEFAULT
                     it.show(WindowInsets.Type.systemBars())
                 } else {
                     it.hide(WindowInsets.Type.systemBars())
@@ -803,21 +808,27 @@ class MainActivity : Activity(), SensorEventListener {
         if (hasWeb) applySystemBarsPadding()
     }
 
-    /** With the bars shown, the WebView is padded by their insets so the page is not drawn under them; with the
-     *  bars hidden (edge-to-edge, today's behaviour) the padding is removed. The listener reads [showSystemBars]
-     *  itself on every dispatch (not just when first attached), so a later rotation or insets change after the
-     *  flag goes back to hidden does not re-apply a stale padding. */
+    /** With the bars shown, the page (--android-system-bars-top/bottom, read by .page's padding in style.css) is
+     *  pushed clear of them; with the bars hidden (edge-to-edge, today's behaviour) the page gets its own 0px
+     *  back. Native View.setPadding on the WebView does not move its rendered page at all (measured: the title
+     *  stayed under the status bar with the padding set), so this goes through the DOM instead. The listener
+     *  reads [showSystemBars] itself on every dispatch (not just when first attached), so a later rotation or
+     *  insets change after the flag goes back to hidden does not re-apply a stale value. */
     @Suppress("DEPRECATION")
     private fun applySystemBarsPadding() {
         web.setOnApplyWindowInsetsListener { v, insets ->
-            if (!showSystemBars) {
-                v.setPadding(0, 0, 0, 0)
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val density = resources.displayMetrics.density
+            val (topPx, bottomPx) = if (!showSystemBars) 0f to 0f else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val bars = insets.getInsets(WindowInsets.Type.systemBars())
-                v.setPadding(0, bars.top, 0, bars.bottom)
+                (bars.top / density) to (bars.bottom / density)
             } else {
-                v.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
+                (insets.systemWindowInsetTop / density) to (insets.systemWindowInsetBottom / density)
             }
+            web.evaluateJavascript(
+                "document.documentElement.style.setProperty('--android-system-bars-top','${topPx}px');" +
+                    "document.documentElement.style.setProperty('--android-system-bars-bottom','${bottomPx}px');",
+                null
+            )
             insets
         }
         web.requestApplyInsets()
