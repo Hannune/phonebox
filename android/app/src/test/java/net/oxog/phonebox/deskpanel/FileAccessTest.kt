@@ -21,13 +21,15 @@ class FileAccessTest {
     }
 
     @Test fun parsesRequestFields() {
-        val request = FileAccessProtocol.parseRequest("""{"req":"r1","op":"recent","folder":"content://tree","count":12,"chunk":4096}""")
+        val request = FileAccessProtocol.parseRequest("""{"req":"r1","op":"recent","folder":"content://tree","count":12,"chunk":4096,"maxBytes":5000}""")
         assertEquals("r1", request?.req)
         assertEquals("recent", request?.op)
         assertEquals("content://tree", request?.folder)
         assertEquals(12, request?.count)
         assertEquals(4096, request?.chunk)
+        assertEquals(5000L, request?.maxBytes)
         assertEquals("content://document", FileAccessProtocol.parseRequest("""{"req":"r2","op":"get","path":"content://document"}""")?.path)
+        assertNull(FileAccessProtocol.parseRequest("""{"req":"r2","op":"get","path":"content://document"}""")?.maxBytes)
         assertNull(FileAccessProtocol.parseRequest("""{"req":"r3","op":"get"}"""))
         assertNull(FileAccessProtocol.parseRequest("""{"req":"r4","op":"unknown"}"""))
     }
@@ -55,6 +57,26 @@ class FileAccessTest {
         assertEquals(3L, FileAccessProtocol.chunkCount(2050, 1024))
         assertEquals(2, FileAccessProtocol.lastChunkSize(2050, 1024))
         assertEquals(1024, FileAccessProtocol.lastChunkSize(2048, 1024))
+    }
+
+    @Test fun outsideSwitchWinsOverMissingPermission() {
+        assertEquals("outside-disabled", FileAccessProtocol.outsideDecision(outsideEnabled = false, hasOutsidePermission = false))
+        assertEquals("outside-disabled", FileAccessProtocol.outsideDecision(outsideEnabled = false, hasOutsidePermission = true))
+    }
+
+    @Test fun outsidePermissionIsCheckedOnceTheSwitchIsOn() {
+        assertEquals("outside-no-permission", FileAccessProtocol.outsideDecision(outsideEnabled = true, hasOutsidePermission = false))
+    }
+
+    @Test fun outsideRequestProceedsOnlyWithSwitchAndPermission() {
+        assertNull(FileAccessProtocol.outsideDecision(outsideEnabled = true, hasOutsidePermission = true))
+    }
+
+    @Test fun sizeCapPrefersThePcsOwnLimitOverThePhonesFallback() {
+        assertFalse(FileAccessProtocol.tooBig(size = 100, requestMaxBytes = 200, fallback = 1))
+        assertTrue(FileAccessProtocol.tooBig(size = 100, requestMaxBytes = 50, fallback = 1_000))
+        assertFalse(FileAccessProtocol.tooBig(size = 100, requestMaxBytes = null, fallback = 1_000))
+        assertTrue(FileAccessProtocol.tooBig(size = 100, requestMaxBytes = null, fallback = 50))
     }
 
     @Test fun encodesChunkQuery() {

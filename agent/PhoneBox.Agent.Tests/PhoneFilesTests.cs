@@ -25,20 +25,36 @@ public sealed class PhoneFilesTests
     }
 
     [Theory]
-    [InlineData("not-found", "not-found", "not_found")]
-    [InlineData("not_found", "not-found", "not_found")]
-    [InlineData("not-allowed", "not-allowed", "failed")]
-    [InlineData("not_allowed", "not-allowed", "failed")]
-    [InlineData("too-big", "too-big", "failed")]
-    [InlineData("too_big", "too-big", "failed")]
-    [InlineData("no-folders", "no-folders", "failed")]
-    [InlineData("no_folders", "no-folders", "failed")]
-    [InlineData("read-failed", "read-failed", "failed")]
-    [InlineData("read_failed", "read-failed", "failed")]
-    public void ListingAcceptsBothErrorSpellings(string error, string canonical, string reason)
-    {
+    [InlineData("not-found", "not-found")]
+    [InlineData("not_found", "not-found")]
+    [InlineData("too-big", "too-big")]
+    [InlineData("too_big", "too-big")]
+    [InlineData("no-folders", "no-folders")]
+    [InlineData("no_folders", "no-folders")]
+    [InlineData("read-failed", "read-failed")]
+    [InlineData("read_failed", "read-failed")]
+    [InlineData("outside-disabled", "outside-disabled")]
+    [InlineData("outside-no-permission", "outside-no-permission")]
+    public void ListingAcceptsBothErrorSpellings(string error, string canonical) =>
         Assert.Equal(canonical, PhoneFiles.NormalizePhoneError(error));
-        Assert.Equal(reason, PhoneFiles.ErrorReason(error));
+
+    [Theory]
+    [InlineData("list", "not-found", "not-found", "The file was not found on the phone.")]
+    [InlineData("get", "not_found", "not-found", "The file was not found on the phone.")]
+    [InlineData("get", "too-big", "too-big", "The file is too large.")]
+    [InlineData("get", "too_big", "too-big", "The file is too large.")]
+    [InlineData("list", "no-folders", "no_folders", "No phone folders have been selected.")]
+    [InlineData("list", "not-allowed", "no_folders", "The selected phone folder is not allowed.")]
+    [InlineData("get", "not-allowed", "outside-folder", "The requested file is outside the selected folders.")]
+    [InlineData("get", "outside-disabled", "outside-disabled", "The phone has turned off access to files outside the selected folders.")]
+    [InlineData("get", "outside-no-permission", "outside-no-permission", "The phone has not granted access to all files.")]
+    [InlineData("get", "read-failed", "read_failed", "The phone could not read the file.")]
+    [InlineData("get", "something-unknown", "failed", "The phone could not list files.")]
+    public void ErrorReasonMapsWireErrorsToDistinctReasonsAndMessages(string op, string error, string reason, string message)
+    {
+        var (r, m) = PhoneFiles.ErrorReason(op, error);
+        Assert.Equal(reason, r);
+        Assert.Equal(message, m);
     }
 
     [Theory]
@@ -72,14 +88,15 @@ public sealed class PhoneFilesTests
         public readonly ApprovalStore Approvals;
         public readonly PhoneFiles Files;
 
-        public Setup(long max = 100)
+        public Setup(long max = 100, bool phoneEnabled = true, bool outsideAllowed = false, bool outsideHasPermission = false)
         {
             Directory.CreateDirectory(Root);
             Config = new ConfigStore(Path.Combine(Root, "config.json"));
             File.WriteAllText(Path.Combine(Root, "config.json"), JsonSerializer.Serialize(new
             {
                 phoneFetch = new { enabled = true, folders = new[] { new { uri = "content://tree", label = "Documents", root = "/Documents" } },
-                    saveDir = "received", maxFileBytes = max, timeoutSec = 2, approvalTimeoutSec = 1 }
+                    saveDir = "received", maxFileBytes = max, timeoutSec = 2, approvalTimeoutSec = 1,
+                    phoneEnabled, phoneOutsideAllowed = outsideAllowed, phoneOutsideHasPermission = outsideHasPermission }
             }));
             Approvals = new ApprovalStore(new PushStore(NullLogger<PushStore>.Instance, Path.Combine(Root, "push.json")),
                 NullLogger<ApprovalStore>.Instance, Config);
@@ -124,16 +141,88 @@ public sealed class PhoneFilesTests
         var ask = s.Files.AskAsync("get", "", "/Documents/a.txt", "", 0, CancellationToken.None);
         var id = s.RequestId();
         Assert.False(await s.Files.ReceiveChunkAsync(id, 0, 2, "a.txt", true, new MemoryStream([1, 2]), CancellationToken.None));
-        Assert.Equal("too_large", (await ask).Reason);
+        Assert.Equal("too-big", (await ask).Reason);
         Assert.False(Directory.Exists(Path.Combine(s.Root, "received")));
     }
 
     [Fact]
-    public async Task OutsideFolderWithoutApprovalDoesNotPublish()
+    public async Task OutsideFolderIsRefusedInstantlyWhenThePhonesOutsideSwitchIsOff()
     {
-        var s = new Setup();
+        var s = new Setup(); // outsideAllowed defaults to false, matching the phone's own default
         var result = await s.Files.AskAsync("get", "", "/Private/a.txt", "", 0, CancellationToken.None);
-        Assert.Equal("user_denied", result.Reason);
+        Assert.Equal("outside-disabled", result.Reason);
+        Assert.Equal("The phone has turned off access to files outside the selected folders.", result.Message);
+        Assert.Empty(s.Bridge.Since(0, null));
+        Assert.Empty(s.Approvals.Snapshot());
+    }
+
+    [Fact]
+    public async Task OutsideFolderIsRefusedInstantlyWithoutTheAllFilesPermission()
+    {
+        var s = new Setup(outsideAllowed: true, outsideHasPermission: false);
+        var result = await s.Files.AskAsync("get", "", "/Private/a.txt", "", 0, CancellationToken.None);
+        Assert.Equal("outside-no-permission", result.Reason);
+        Assert.Equal("The phone has not granted access to all files.", result.Message);
+        Assert.Empty(s.Bridge.Since(0, null));
+        Assert.Empty(s.Approvals.Snapshot());
+    }
+
+    [Fact]
+    public async Task OutsideFolderAsksForApprovalOnlyWhenThePhoneAllowsIt()
+    {
+        var s = new Setup(outsideAllowed: true, outsideHasPermission: true);
+        var previous = ApprovalStore.PhoneLastSeen;
+        try
+        {
+            ApprovalStore.PhoneLastSeen = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var ask = s.Files.AskAsync("get", "", "/Private/a.txt", "", 0, CancellationToken.None);
+            var approval = Assert.Single(s.Approvals.Snapshot());
+            Assert.True(s.Approvals.Decide(approval.Id, "allow"));
+            // Decide only resolves the pending task; AskAsync's continuation (the publish below) runs on its own
+            // schedule, so the test waits for it instead of asserting the instant Decide() returns.
+            for (var i = 0; i < 200 && s.Bridge.Since(0, null).Count == 0; i++) await Task.Delay(10);
+            Assert.Single(s.Bridge.Since(0, null)); // only published to the phone after the human approved it
+            var id = s.RequestId();
+            Assert.True(await s.Files.ReceiveChunkAsync(id, 0, 1, "a.txt", true, new MemoryStream([1]), CancellationToken.None));
+            Assert.True((await ask).Ok);
+        }
+        finally { ApprovalStore.PhoneLastSeen = previous; }
+    }
+
+    [Fact]
+    public async Task OutsideFolderApprovalDeniedDiffersFromTimeout()
+    {
+        var s = new Setup(outsideAllowed: true, outsideHasPermission: true);
+        var previous = ApprovalStore.PhoneLastSeen;
+        try
+        {
+            ApprovalStore.PhoneLastSeen = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var ask = s.Files.AskAsync("get", "", "/Private/a.txt", "", 0, CancellationToken.None);
+            var approval = Assert.Single(s.Approvals.Snapshot());
+            Assert.True(s.Approvals.Decide(approval.Id, "deny"));
+            var result = await ask;
+            Assert.Equal("denied", result.Reason);
+            Assert.Equal("The phone file request was not approved.", result.Message);
+        }
+        finally { ApprovalStore.PhoneLastSeen = previous; }
+    }
+
+    [Fact]
+    public async Task OutsideFolderApprovalTimeoutIsNotDenied()
+    {
+        var s = new Setup(outsideAllowed: true, outsideHasPermission: true); // approvalTimeoutSec: 1 in Setup's config
+        var result = await s.Files.AskAsync("get", "", "/Private/a.txt", "", 0, CancellationToken.None);
+        Assert.Equal("timeout", result.Reason);
+        Assert.Equal("The phone did not answer in time.", result.Message);
+        Assert.NotEqual("The phone file request was not approved.", result.Message); // denied and timeout must read differently
+    }
+
+    [Fact]
+    public async Task PhoneSideDisabledIsRefusedInstantlyWithoutWaiting()
+    {
+        var s = new Setup(phoneEnabled: false);
+        var result = await s.Files.AskAsync("get", "", "/Documents/a.txt", "", 0, CancellationToken.None);
+        Assert.Equal("disabled", result.Reason);
         Assert.Empty(s.Bridge.Since(0, null));
     }
 
