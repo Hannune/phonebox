@@ -910,6 +910,18 @@ public sealed class UpdateService(ConfigStore cfg, AdbReverse adb, IHostApplicat
     private static bool Newer(string candidate, string current) =>
         Version.TryParse(candidate, out var a) && Version.TryParse(current.Split('-')[0], out var b) && a > b;
 
+    /// <summary>True for a plain "owner/name" GitHub repo, safe to use in a URL.</summary>
+    public static bool IsPlainRepo(string? repo) =>
+        repo is not null && System.Text.RegularExpressions.Regex.IsMatch(repo, "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
+
+    /// <summary>The phone app's release APK, from Settings &gt; Updates &gt; Repo, falling back to the Hannune fork when
+    /// that is empty or not a plain "owner/name" repo.</summary>
+    public static string ApkDownloadUrl(string version, string? repo)
+    {
+        var r = IsPlainRepo(repo) ? repo : "Hannune/phonebox";
+        return $"https://github.com/{r}/releases/download/v{version}/PhoneBox-{version}.apk";
+    }
+
     internal sealed record ChangelogRelease(string Version, string? Date, string? Url, string Notes);
     /// <param name="More">True when older sections were left out by the cap of <see cref="MaxSections"/>.</param>
     /// <param name="ReleasesUrl">The repo's releases page, for those; null for a repo that is not a plain owner/name.</param>
@@ -974,7 +986,7 @@ public sealed class UpdateService(ConfigStore cfg, AdbReverse adb, IHostApplicat
     /// </summary>
     internal static Changelog ChangelogBetween(string changelog, string repo, string from, string latest)
     {
-        var urlOk = System.Text.RegularExpressions.Regex.IsMatch(repo, "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
+        var urlOk = IsPlainRepo(repo);
         var all = new List<ChangelogRelease>();
         string? version = null, date = null;
         var lines = new List<string>();

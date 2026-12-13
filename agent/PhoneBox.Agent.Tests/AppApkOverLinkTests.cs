@@ -73,6 +73,15 @@ public class AppApkOverLinkTests
 
     private static int Status(IResult r) => r is IStatusCodeHttpResult { StatusCode: { } code } ? code : StatusCodes.Status200OK;
 
+    [Theory(DisplayName = "The pairing screen's app-download link follows Settings > Updates > Repo")]
+    [InlineData(null, "Hannune/phonebox")]       // the default, unset
+    [InlineData("", "Hannune/phonebox")]         // empty: falls back
+    [InlineData("some-user/my-fork", "some-user/my-fork")]
+    [InlineData("evil.com?/x", "Hannune/phonebox")] // not a plain owner/name: falls back
+    public void TheApkLinkUsesTheConfiguredRepo(string? repo, string expected) =>
+        Assert.Equal($"https://github.com/{expected}/releases/download/v1.2.3/PhoneBox-1.2.3.apk",
+            UpdateService.ApkDownloadUrl("1.2.3", repo));
+
     private static async Task Within(Func<bool> done)
     {
         for (var i = 0; i < 100 && !done(); i++) await Task.Delay(50);

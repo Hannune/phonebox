@@ -149,6 +149,7 @@ public sealed class AgentConfig
     public ComputerTimeConfig ComputerTime { get; set; } = new();
     /// <summary>The phone's microphone, played into a virtual audio cable (Windows; off by default).</summary>
     public PhoneMicConfig PhoneMic { get; set; } = new();
+    public PhoneFetchConfig PhoneFetch { get; set; } = new();
 
     private PhoneConfig? PhoneFor(string? deviceId) =>
         string.IsNullOrWhiteSpace(deviceId) ? null : Phones.FirstOrDefault(p => p.Id == deviceId);
@@ -503,6 +504,8 @@ public sealed class DisplayConfig
     /// page holds more widgets. Off by default: turning it on changes how an arranged tablet looks.
     /// </summary>
     public bool TabletRows { get; set; }
+    /// <summary>Keep the phone's status and navigation bars visible instead of hiding them full-screen.</summary>
+    public bool ShowSystemBars { get; set; }
     /// <summary>default, amoled, midnight, warm, graphite, white, instrument, terminal, neumorphism or depth.</summary>
     public string Theme { get; set; } = "default";
     /// <summary>Reduce motion and fast widget refreshes on e-ink displays.</summary>
@@ -606,13 +609,60 @@ public sealed class LanConfig
 
 public sealed class UpdateConfig
 {
-    /// <summary>Install new GitHub releases automatically (phone app over USB, agent in place).</summary>
-    public bool Auto { get; set; } = true;
-    public string Repo { get; set; } = "ersinkoc/phonebox";
+    /// <summary>Install releases from the Hannune fork when explicitly enabled.</summary>
+    public bool Auto { get; set; } = false;
+    public string Repo { get; set; } = "Hannune/phonebox";
+}
+
+public sealed class PhoneFetchFolder
+{
+    /// <summary>The SAF tree URI selected on the phone.</summary>
+    public string Uri { get; set; } = "";
+    /// <summary>The folder name shown to people.</summary>
+    public string Label { get; set; } = "";
+    /// <summary>The readable path prefix for files in this folder.</summary>
+    public string Root { get; set; } = "";
+}
+
+public sealed class PhoneFetchConfig
+{
+    /// <summary>Allow requests to fetch files from the phone.</summary>
+    public bool Enabled { get; set; } = false;
+    /// <summary>Folders selected by the phone with SAF.</summary>
+    public List<PhoneFetchFolder> Folders { get; set; } = [];
+    /// <summary>Destination relative to the agent configuration folder.</summary>
+    public string SaveDir { get; set; } = "phone-files";
+    /// <summary>Maximum bytes accepted for one file.</summary>
+    public long MaxFileBytes { get; set; } = 100L * 1024 * 1024;
+    /// <summary>Seconds to wait for a phone response.</summary>
+    public int TimeoutSec { get; set; } = 90;
+    /// <summary>Seconds to wait for an outside-folder approval.</summary>
+    public int ApprovalTimeoutSec { get; set; } = 180;
+    /// <summary>Maximum number of recent entries requested.</summary>
+    public int RecentMax { get; set; } = 20;
+    /// <summary>Optional URL to forward a completed file to.</summary>
+    public string ForwardUrl { get; set; } = "";
+    /// <summary>Path to report to Claude for saved files (host path), replacing the agent's own saved-file folder
+    /// in MCP responses when the agent runs somewhere other than the host (for example in a container). The
+    /// actual save location on disk is unaffected. Empty reports the real path.</summary>
+    public string ReportedBaseDir { get; set; } = "";
+    /// <summary>Token sent only to the forwarding endpoint.</summary>
+    public string ForwardToken { get; set; } = "";
+
+    /// <summary>Reported by the phone's own state push, not a setting here; true unless the phone is known to have
+    /// its file-access switch off. Defaults to true so a phone that has not pushed yet is not blocked by this
+    /// alone, the way <see cref="Enabled"/> above (this computer's own switch) legitimately can.</summary>
+    public bool PhoneEnabled { get; set; } = true;
+    /// <summary>Reported by the phone; true only once its "allow files outside the selected folders" switch is on.</summary>
+    public bool PhoneOutsideAllowed { get; set; } = false;
+    /// <summary>Reported by the phone; true only once it holds the OS permission that outside-folder requests need.</summary>
+    public bool PhoneOutsideHasPermission { get; set; } = false;
 }
 
 public sealed class ClaudeConfig
 {
+    /// <summary>Skip phone approval when this named environment variable is nonempty in the hook process.</summary>
+    public string SkipWhenEnv { get; set; } = "";
     /// <summary>Show AI coding-agent permission prompts on the phone (needs an agent hook, see Settings › General).</summary>
     public bool PhoneApprovals { get; set; } = true;
     /// <summary>How long the phone may take before the coding agent asks in its normal UI instead.</summary>
@@ -857,6 +907,8 @@ public sealed class OpenCodeConfig
 /// </summary>
 public sealed class BridgeConfig
 {
+    /// <summary>Allow the phone file request stream independently of clipboard sharing.</summary>
+    public bool FileAccess { get; set; } = false;
     /// <summary>Share copied text with the phone, both ways (plain text, up to 64 KiB).</summary>
     public bool Clipboard { get; set; }
 
@@ -1658,7 +1710,7 @@ public sealed partial class ConfigStore(string path)
         c.Vibe.TimeoutSec = Math.Clamp(c.Vibe.TimeoutSec, 10, 3600);
         c.OpenCode.AlwaysCountdownSec = Math.Clamp(c.OpenCode.AlwaysCountdownSec, 0, 60);
         c.WorkBuddy.AlwaysCountdownSec = Math.Clamp(c.WorkBuddy.AlwaysCountdownSec, 0, 60);
-        if (string.IsNullOrWhiteSpace(c.Updates.Repo)) c.Updates.Repo = "ersinkoc/phonebox";
+        if (string.IsNullOrWhiteSpace(c.Updates.Repo)) c.Updates.Repo = "Hannune/phonebox";
         c.Lan.Port = Math.Clamp(c.Lan.Port, 1024, 65535);
         c.Lan.ExtraHosts = Lan.NormalizeExtraHosts(c.Lan.ExtraHosts);
         if (string.IsNullOrWhiteSpace(c.Lan.Token)) c.Lan.Token = NewToken();

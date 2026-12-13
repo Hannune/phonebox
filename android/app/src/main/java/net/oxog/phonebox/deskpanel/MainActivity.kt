@@ -117,6 +117,19 @@ class MainActivity : Activity(), SensorEventListener {
     }
     @Volatile private var resumed = false
     @Volatile private var volumeKeysFlipPages = true
+    /** The manifest lists "density" in configChanges (so a config-only density change, such as Samsung's live
+     *  Screen zoom, does not restart the activity) but nothing here ever reads a new density: the WebView's own
+     *  View bounds do not change in pixels (same screen, same decor), so it never re-measures, and the page keeps
+     *  rendering at the old CSS-pixel scale against the new physical scale (measured on a test device: window.
+     *  innerWidth/innerHeight stayed at the old density's values while devicePixelRatio already moved, clipping
+     *  the title and the bottom of a widget off-screen). onConfigurationChanged below recreates the activity on a
+     *  real density change only, which lays the WebView out again from scratch at the right size.
+     *  Set in onCreate, not here: this class's own fields run before the activity has a Context, and resources
+     *  (a ContextWrapper method) throws on a null base then (measured: NullPointerException in MainActivity.<init>,
+     *  "Attempt to invoke ... getResources() on a null object reference"). */
+    private var lastDensityDpi = 0
+    /** display.showSystemBars from the agent; false (hidden, today's behaviour) until setSystemBars says otherwise. */
+    @Volatile private var showSystemBars = false
     private val sensors by lazy { getSystemService(Context.SENSOR_SERVICE) as SensorManager? }
     private val light = LightRelay()
     private val sensorHandler = Handler(Looper.getMainLooper())
@@ -487,6 +500,7 @@ class MainActivity : Activity(), SensorEventListener {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lastDensityDpi = resources.configuration.densityDpi
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         link = AgentLink(this)
         // once per process, not per activity, on a thread of its own: this activity's executor may be shut down before it runs
@@ -571,6 +585,12 @@ class MainActivity : Activity(), SensorEventListener {
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) = giveKey(view, url)
             override fun onPageFinished(view: WebView, url: String?) {
                 if (storageMove != 0) moveStorageStep(view, url) else giveKey(view, url)
+                // A fresh document starts with --android-system-bars-top/bottom back at the stylesheet's 0px
+                // (requestApplyInsets below only re-fires the listener if WindowInsets themselves then change,
+                // which a same-value reload or reconnect does not do), so a reload with the bars already shown
+                // would leave the page unpadded under them until some later, unrelated insets change. Re-running
+                // this after every load closes that gap without waiting for one.
+                if (hasWeb) applySystemBarsPadding()
             }
 
             // The renderer process is gone (crashed or killed for memory): this WebView cannot be used again, and
@@ -777,20 +797,67 @@ class MainActivity : Activity(), SensorEventListener {
         if (hasFocus) hideSystemUi()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (newConfig.densityDpi != lastDensityDpi) {
+            lastDensityDpi = newConfig.densityDpi
+            recreate()
+        }
+    }
+
+    /** Named for the common case (hidden); display.showSystemBars flips it to show the bars instead, without a restart. */
     @Suppress("DEPRECATION")
     private fun hideSystemUi() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
             window.insetsController?.let {
-                it.hide(WindowInsets.Type.systemBars())
-                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if (showSystemBars) {
+                    // BEHAVIOR_DEFAULT (not the swipe-transient behaviour below): shown bars must count as a
+                    // real, permanent inset - otherwise WindowInsets.getInsets(systemBars()) keeps reporting
+                    // zero for a bar that is only a transient overlay, and applySystemBarsPadding below pads
+                    // for nothing even though the bar is drawn on screen (measured: title clipped under it).
+                    it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_DEFAULT
+                    it.show(WindowInsets.Type.systemBars())
+                } else {
+                    it.hide(WindowInsets.Type.systemBars())
+                    it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
             }
+        } else if (showSystemBars) {
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
         } else {
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
                 View.SYSTEM_UI_FLAG_FULLSCREEN
         }
+        if (hasWeb) applySystemBarsPadding()
+    }
+
+    /** With the bars shown, the page (--android-system-bars-top/bottom, read by .page's padding in style.css) is
+     *  pushed clear of them; with the bars hidden (edge-to-edge, today's behaviour) the page gets its own 0px
+     *  back. Native View.setPadding on the WebView does not move its rendered page at all (measured: the title
+     *  stayed under the status bar with the padding set), so this goes through the DOM instead. The listener
+     *  reads [showSystemBars] itself on every dispatch (not just when first attached), so a later rotation or
+     *  insets change after the flag goes back to hidden does not re-apply a stale value. */
+    @Suppress("DEPRECATION")
+    private fun applySystemBarsPadding() {
+        web.setOnApplyWindowInsetsListener { v, insets ->
+            val density = resources.displayMetrics.density
+            val (topPx, bottomPx) = if (!showSystemBars) 0f to 0f else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                (bars.top / density) to (bars.bottom / density)
+            } else {
+                (insets.systemWindowInsetTop / density) to (insets.systemWindowInsetBottom / density)
+            }
+            web.evaluateJavascript(
+                "document.documentElement.style.setProperty('--android-system-bars-top','${topPx}px');" +
+                    "document.documentElement.style.setProperty('--android-system-bars-bottom','${bottomPx}px');",
+                null
+            )
+            insets
+        }
+        web.requestApplyInsets()
     }
 
     /**
@@ -912,9 +979,31 @@ class MainActivity : Activity(), SensorEventListener {
         } catch (_: Throwable) {}
     }
 
+    @Deprecated("Uses the Activity result pattern already supported by this Activity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != FILE_ACCESS_PICK_TREE || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val root = android.provider.DocumentsContract.getTreeDocumentId(uri)
+            val document = android.provider.DocumentsContract.buildDocumentUriUsingTree(uri, root)
+            val label = contentResolver.query(document, arrayOf(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            } ?: root.substringAfterLast(':')
+            FileAccessPrefs.add(applicationContext, FileAccessPrefs.Folder(uri.toString(), label, root.replace(':', '/')))
+            FileAccessPrefs.setEnabled(applicationContext, true) // picking a folder is the clearest sign the owner wants it shared
+            FileAccessService.sync(applicationContext)
+            FileAccessService.foldersChanged(applicationContext)
+        } catch (_: Exception) { Toast.makeText(this, "Could not read the selected folder", Toast.LENGTH_SHORT).show() }
+    }
+
     override fun onResume() {
         super.onResume()
         ClipboardService.sync(applicationContext) // Phone bridge: starts, stops or reconnects it to match the switch
+        if (FileAccessPrefs.pruneLostPermissions(applicationContext) or FileAccessPrefs.outsidePermissionChanged(applicationContext))
+            FileAccessService.foldersChanged(applicationContext) // also covers coming back from the all-files settings screen
+        FileAccessService.sync(applicationContext)
         if (!hasWeb) return
         resumed = true
         AppUpdate.onPanelResumed() // back from the installer's dialog (#1274)
@@ -1137,6 +1226,55 @@ class MainActivity : Activity(), SensorEventListener {
 
     inner class Bridge {
         private fun ok(key: String) = key == bridgeKey
+
+        @JavascriptInterface
+        fun fileAccessState(key: String): String = if (ok(key)) FileAccessPrefs.state(applicationContext) else "{}"
+
+        @JavascriptInterface
+        fun fileAccessSetEnabled(key: String, on: Boolean) {
+            if (!ok(key)) return
+            FileAccessPrefs.setEnabled(applicationContext, on)
+            FileAccessService.sync(applicationContext)
+            // Turning it on reports state once the service's own stream starts; turning it off never would
+            // otherwise, leaving the paired computer's cache saying "on" until it tries a request and times out.
+            if (!on) FileAccessService.foldersChanged(applicationContext)
+        }
+
+        /** Turning this on only asks for the OS permission; the switch itself stays on even if the owner backs out of
+         *  that screen without granting it, so [FileAccessPrefs.hasOutsidePermission] is checked live every time an
+         *  outside-folder request arrives rather than trusted from this moment. */
+        @JavascriptInterface
+        fun fileAccessSetOutsideEnabled(key: String, on: Boolean) {
+            if (!ok(key)) return
+            FileAccessPrefs.setOutsideEnabled(applicationContext, on)
+            if (on && !FileAccessPrefs.hasOutsidePermission(applicationContext)) {
+                runOnUiThread {
+                    if (destroyed) return@runOnUiThread
+                    try {
+                        if (Build.VERSION.SDK_INT >= 30) startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            android.net.Uri.parse("package:$packageName")))
+                        else requestPermissions(arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE), FILE_ACCESS_OUTSIDE_PERMISSION)
+                    } catch (_: Exception) {}
+                }
+            }
+            FileAccessService.foldersChanged(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun fileAccessAddFolder(key: String) {
+            if (!ok(key)) return
+            runOnUiThread {
+                if (!destroyed) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), FILE_ACCESS_PICK_TREE)
+            }
+        }
+
+        @JavascriptInterface
+        fun fileAccessRemoveFolder(key: String, uri: String) {
+            if (!ok(key)) return
+            FileAccessPrefs.remove(applicationContext, uri)
+            FileAccessService.foldersChanged(applicationContext)
+        }
 
         /** The phone's-music calls do nothing while its switch is off, keyed or not. */
         private fun phoneMediaOn() = BridgePrefs.phoneMediaEnabled(applicationContext)
@@ -1448,6 +1586,19 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
 
+        /** display.showSystemBars: true shows the status/navigation bars (and pads the page below/above them),
+         *  false (default, also an agent too old to send this) hides them as before. Takes effect immediately. */
+        @JavascriptInterface
+        fun setSystemBars(key: String, show: Boolean) {
+            if (!ok(key)) return
+            runOnUiThread {
+                if (showSystemBars != show) {
+                    showSystemBars = show
+                    hideSystemUi()
+                }
+            }
+        }
+
         /** Offers the panel as a home app (see HomeAlias in the manifest); the agent can then make it the default. */
         @JavascriptInterface
         fun setHomeScreen(key: String, on: Boolean) {
@@ -1582,6 +1733,8 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     companion object {
+        private const val FILE_ACCESS_PICK_TREE = 7301
+        private const val FILE_ACCESS_OUTSIDE_PERMISSION = 7302
         private const val ASSET_HOST = "appassets.androidplatform.net"
         private const val PANEL_ORIGIN = "http://$ASSET_HOST"
         private const val STORAGE_MOVED = "storage-moved-to-http"
