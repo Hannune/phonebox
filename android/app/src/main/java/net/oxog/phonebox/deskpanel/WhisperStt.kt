@@ -144,7 +144,8 @@ class WhisperStt(
             callback(sessionId, "final", "", "", id, 0L)
             return
         }
-        WhisperLib.fullTranscribeKo(ptr, THREADS, samples)
+        val threads = whisperThreadsFor(Build.SUPPORTED_ABIS.firstOrNull() ?: "", Runtime.getRuntime().availableProcessors())
+        WhisperLib.fullTranscribeKo(ptr, threads, samples)
         val count = WhisperLib.getTextSegmentCount(ptr)
         val text = (0 until count).joinToString("") { WhisperLib.getTextSegment(ptr, it) }.trim()
         val ms = (System.nanoTime() - startedAtNanos) / 1_000_000L
@@ -166,7 +167,18 @@ class WhisperStt(
         const val SAMPLE_RATE_HZ = 16_000
         private const val MIN_BUFFER_BYTES = 4096
         private const val MAX_MS = 60_000L
-        private const val THREADS = 1
+
+        /**
+         * On x86/x86_64 devices (e.g. the emulator used to test this, which has no arm64 native build
+         * so `libndk_translation.so` binary-translates the arm64 whisper.cpp library) more than 1 GGML
+         * thread calls a syscall the translation layer doesn't support and SIGABRTs. Real arm64 phones
+         * run the native library directly and don't hit that, so they get up to 4 threads from the
+         * actual core count instead of being stuck at the emulator's 1.
+         */
+        fun whisperThreadsFor(primaryAbi: String, cores: Int): Int {
+            if (primaryAbi.startsWith("x86")) return 1
+            return cores.coerceIn(1, 4)
+        }
 
         /**
          * A minimal WAV reader for [transcribeFile] (no microphone on the emulator used to test this): skips the

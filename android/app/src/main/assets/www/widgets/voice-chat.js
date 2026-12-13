@@ -135,25 +135,7 @@ W['voice-chat'] = {
     clearBtn.type = 'button';
     const chatBar = h('div', 'vc-bar', mic, clearBtn);
 
-    // Devices with no microphone (e.g. the emulator used to test this) can't hold-to-talk; typing
-    // text here drives the same sendToAgent() path as a finished STT turn, for testing only.
-    const testInput = h('input', 'vc-test-input');
-    testInput.type = 'text';
-    testInput.placeholder = tp('Type a message (testing only)');
-    const testSendBtn = h('button', 'vc-test-send', tp('Send'));
-    testSendBtn.type = 'button';
-    const testSendBar = h('div', 'vc-test-send-bar', testInput, testSendBtn);
-    function sendTypedMessage() {
-      const text = testInput.value.trim();
-      if (!text || !hasBridge()) return;
-      testInput.value = '';
-      turnStart = performance.now();
-      sendToAgent(text, 'typed_test');
-    }
-    testSendBtn.addEventListener('click', () => { haptic(); sendTypedMessage(); });
-    testInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sendTypedMessage(); } });
-
-    const chatView = h('div', 'vc-chat-view', msgList, partialRow, testSendBar, chatBar);
+    const chatView = h('div', 'vc-chat-view', msgList, partialRow, chatBar);
 
     // --- settings view -----------------------------------------------------
     const backBtn = h('button', 'vc-back', tp('Back'));
@@ -179,7 +161,25 @@ W['voice-chat'] = {
     const testResults = h('div', 'vc-test-results');
     const testSection = h('div', 'vc-test-section', testHeading, testNote, testBar, testStatus, testResults);
 
-    const settingsView = h('div', 'vc-settings-view', backBtn, sttHeading, sttList, testSection, ttsHeading, ttsList, license);
+    // Devices with no microphone (e.g. the emulator used to test this) can't hold-to-talk; typing
+    // text here drives the same sendToAgent() path as a finished STT turn, for testing only.
+    const testInput = h('input', 'vc-test-input');
+    testInput.type = 'text';
+    testInput.placeholder = tp('Send a typed message (testing only)');
+    const testSendBtn = h('button', 'vc-test-send', tp('Send message'));
+    testSendBtn.type = 'button';
+    const testSendBar = h('div', 'vc-test-send-bar', testInput, testSendBtn);
+    function sendTypedMessage() {
+      const text = testInput.value.trim();
+      if (!text || !hasBridge()) return;
+      testInput.value = '';
+      turnStart = performance.now();
+      sendToAgent(text, 'typed_test');
+    }
+    testSendBtn.addEventListener('click', () => { haptic(); sendTypedMessage(); });
+    testInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sendTypedMessage(); } });
+
+    const settingsView = h('div', 'vc-settings-view', backBtn, sttHeading, sttList, testSection, testSendBar, ttsHeading, ttsList, license);
     settingsView.hidden = true;
 
     let testRunning = false;
