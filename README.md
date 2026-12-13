@@ -1,3 +1,82 @@
+# PhoneBox, Hannune fork
+
+> This is a fork of [ersinkoc/phonebox](https://github.com/ersinkoc/phonebox) (MIT).
+> The original README is kept in full below. This section explains what I am adding and why.
+
+## Why I forked it
+
+I run a one-person AI company. Most of my day-to-day work now runs through Claude Code: it writes code, runs long jobs in the background, checks mail and keeps records while I focus on clients.
+
+The problem is that all of this is tied to my desk. When I walk away, work stops in small, annoying ways:
+
+- Claude Code asks for permission, and the job just waits until I'm back at the keyboard.
+- Something important happens (a client mail, a failed job) and I only find out hours later.
+- The file Claude needs is on my phone: a voice memo from a meeting, a photo of a document, a note. Getting it to the server means a detour through upload pages and chat apps.
+- I want to talk to my assistant, not type at it. Ask a question while walking, get an answer read back.
+
+PhoneBox already solves the first part well: it puts Claude Code's permission prompts on your phone. So instead of building yet another app, I'm extending it.
+
+## What's working, and what's planned
+
+| Feature | Status | What it does |
+|---|---|---|
+| Approve / deny | Done (upstream PhoneBox) | Answer Claude Code permission prompts from the phone |
+| Phone file fetch | Done (debug test build) | Claude Code lists and fetches files from folders you pick on the phone, during a conversation, through three MCP tools: `phone_list_files`, `phone_get_file`, `phone_recent_files`. A file outside the folders you picked still needs a tap to allow on the phone, even with Android's all-files permission turned on |
+| Notifications | Planned | Send mail alerts and job events from my server to the phone |
+| Voice conversation | Planned | Talk to Claude Code from the phone and hear the answer |
+
+The long-term goal is something closer to a real assistant: you talk, it works, and it shows you what it found.
+
+## Installing the phone file fetch test build
+
+This is a debug test build, not a store release. No GitHub Release is published yet for this fork; once one exists,
+the download link and a QR code for it will go here.
+
+<!-- QR code for the release APK goes here once the Releases URL exists -->
+
+1. Download the APK from this fork's Releases page once it is published.
+2. If PhoneBox is already installed on the phone, installing this APK over it keeps your pairing and the folders
+   you already picked.
+3. Android's Play Protect can warn that the app isn't recognized, since it isn't distributed through the Play
+   Store. Choose to install anyway (or "install without scanning" if that option is offered) to continue.
+4. Start the desktop agent on your computer first; the phone connects to it, not the other way around.
+5. On the phone, open PhoneBox and scan the pairing QR code shown in the desktop agent's settings, then confirm
+   the matching check code.
+6. In the phone files widget, tap **Add folder** and pick a folder for Claude Code to read from.
+7. On the computer, register the agent with Claude Code as an MCP server:
+
+   ```sh
+   claude mcp add --transport stdio phonebox -- /path/to/PhoneBoxAgent --mcp
+   ```
+
+   Replace `/path/to/PhoneBoxAgent` with the path to the built agent executable.
+
+A file outside the folders you picked in step 6 isn't fetched automatically. Turning on the phone's "all files
+access" switch only lets the app ask; Claude Code still has to request that file, and the phone still asks you to
+allow it, one request at a time.
+
+## Reaching your server from anywhere
+
+My Claude Code runs on my own local server, not in the cloud. When I'm out, my phone connects to it through my own VPN.
+
+Not everyone wants to run a VPN, so I also plan to make it work over [Tailscale](https://tailscale.com/). Install it on the phone and the server, and the app should just find the server, with nothing opened to the public internet.
+
+## How this fork is maintained
+
+- Upstream changes from ersinkoc/phonebox will be merged in regularly. My changes live in separate files where possible, so merges stay small.
+- Each feature lands here once it works on a real phone, not before.
+- I'm building this in public. Progress, mistakes and decisions will show up in the commit history.
+
+## About me
+
+I'm Taeho Kim, an AI/ML engineer with 8 years of experience, mostly Graph RAG and AI agent systems. I run [Hannune](https://hannune.ai/) in Seoul, where I build document automation for clients and my own small SaaS tools.
+
+If this is useful to you, or you want something like it for your own team, open an issue or reach me through [hannune.ai](https://hannune.ai/).
+
+---
+
+*Original PhoneBox README follows.*
+
 <p align="center"><img src="agent/PhoneBox.Agent/phonebox.ico" width="72" alt="PhoneBox icon"></p>
 
 <h1 align="center">PhoneBox</h1>
