@@ -1,0 +1,465 @@
+import { h, haptic, tp, tpv } from '../main.js';
+import { W } from '../registry.js';
+
+// Tap-and-hold voice conversation: records on the phone, sends the transcript to the PC agent's
+// chat endpoint, and reads the reply back. The native bridge methods (voiceEngines, voiceSttStart,
+// postVoiceChat, ...) are called directly, like phone-files.js does, instead of through the shared
+// bridge wrapper: this widget is not on main.js's BRIDGE allow-list.
+const native = (method, ...args) => {
+  if (typeof Android === 'undefined' || !window.__phoneboxKey || typeof Android[method] !== 'function') return null;
+  try { return Android[method](window.__phoneboxKey, ...args); } catch (_) { return null; }
+};
+const hasBridge = () => typeof Android !== 'undefined' && !!window.__phoneboxKey && typeof Android.voiceEngines === 'function';
+
+const CHAT_TIMEOUT_MS = 40_000;
+const MAX_HISTORY_TURNS = 8;
+
+let sttSessionCounter = 0;
+let chatRequestCounter = 0;
+let ttsUtteranceCounter = 0;
+
+const voiceSttHandlers = new Map();
+window.onVoiceStt = (r) => {
+  const cb = voiceSttHandlers.get(Number(r?.sessionId) || 0);
+  if (cb) cb(r || {});
+};
+
+const voiceTtsHandlers = new Map();
+window.onVoiceTts = (r) => {
+  const cb = voiceTtsHandlers.get(Number(r?.utteranceId) || 0);
+  if (cb) cb(r || {});
+};
+
+const voiceChatHandlers = new Map();
+window.onVoiceChatResult = (r) => {
+  const requestId = Number(r?.requestId) || 0;
+  const cb = voiceChatHandlers.get(requestId);
+  if (!cb) return;
+  voiceChatHandlers.delete(requestId);
+  cb(r || {});
+};
+
+const voiceModelHandlers = new Set();
+window.onVoiceModel = (r) => {
+  for (const handler of [...voiceModelHandlers]) handler(r || {});
+};
+
+/** Strips markdown and emoji from the AI reply before it is spoken; the screen keeps the original text. */
+export function filterForSpeech(text) {
+  return String(text || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1$2')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/^\s*\d+[.)]\s+/gm, '')
+    .replace(/[\u{1F1E6}-\u{1FAFF}\u{2600}-\u{27BF}\u{2190}-\u{21FF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}]/gu, '')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function formatBytes(n) {
+  const v = Number(n) || 0;
+  if (v <= 0) return '0 B';
+  if (v < 1024) return `${v} B`;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+  if (v < 1024 * 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(v / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function formatSeconds(ms) {
+  if (ms == null || !Number.isFinite(Number(ms))) return '-';
+  return `${(Number(ms) / 1000).toFixed(1)}s`;
+}
+
+W['voice-chat'] = {
+  needs: [],
+  create(box, { o }) {
+    let alive = true;
+    let view = 'chat';
+    const messages = []; // { role: 'user'|'assistant', content, timings, error }
+    let engines = { stt: [], tts: [], selected: {} };
+    const downloadState = new Map(); // "kind:id" -> { state, receivedBytes, totalBytes }
+
+    let sttSession = 0;
+    let micDown = false;
+    let partialText = '';
+    let micPhase = 'idle'; // idle | listening | transcribing | thinking | speaking
+    let turnStart = 0;
+    let sttMs = null;
+    let sttEngineId = null;
+    let chatCtl = null;
+    let pendingUtteranceId = 0;
+
+    const head = h('div', 'w-head', h('span', 's-label', o.title || tp('Voice chat')),
+      h('span', 'vc-current', ''));
+    const settingsToggle = h('button', 'vc-settings-btn', tp('Settings'));
+    settingsToggle.type = 'button';
+    head.append(settingsToggle);
+
+    const notReady = h('div', 'vc-note', tp('Voice features are not ready on this app version yet.'));
+    notReady.hidden = hasBridge();
+
+    // --- chat view -------------------------------------------------------
+    const msgList = h('div', 'vc-msgs');
+    const partialRow = h('div', 'vc-partial');
+    partialRow.hidden = true;
+    const mic = h('button', 'vc-mic', tp('Hold to talk'));
+    mic.type = 'button';
+    const clearBtn = h('button', 'vc-clear', tp('Clear chat'));
+    clearBtn.type = 'button';
+    const chatBar = h('div', 'vc-bar', mic, clearBtn);
+    const chatView = h('div', 'vc-chat-view', msgList, partialRow, chatBar);
+
+    // --- settings view -----------------------------------------------------
+    const backBtn = h('button', 'vc-back', tp('Back'));
+    backBtn.type = 'button';
+    const sttHeading = h('div', 'vc-section-title', tp('Speech to text'));
+    const sttList = h('div', 'vc-engine-list');
+    const ttsHeading = h('div', 'vc-section-title', tp('Text to speech'));
+    const ttsList = h('div', 'vc-engine-list');
+    const license = h('div', 'vc-license',
+      `${tp('Model license: BigScience Open RAIL-M')} — https://huggingface.co/Supertone/supertonic-2`);
+    const settingsView = h('div', 'vc-settings-view', backBtn, sttHeading, sttList, ttsHeading, ttsList, license);
+    settingsView.hidden = true;
+
+    box.append(head, notReady, chatView, settingsView);
+
+    const visible = () => alive && !box.closest('.stack-item:not(.active)');
+
+    function micLabel() {
+      switch (micPhase) {
+        case 'listening': return tp('Listening…');
+        case 'transcribing': return tp('Transcribing…');
+        case 'thinking': return tp('Thinking…');
+        case 'speaking': return tp('Reading the answer…');
+        default: return tp('Hold to talk');
+      }
+    }
+    function setMicPhase(phase) {
+      micPhase = phase;
+      mic.textContent = micLabel();
+      mic.classList.toggle('vc-mic-active', phase === 'listening');
+      mic.classList.toggle('vc-mic-busy', phase === 'transcribing' || phase === 'thinking' || phase === 'speaking');
+    }
+
+    function engineLabel(kind, id) {
+      const list = kind === 'tts' ? engines.tts : engines.stt;
+      const found = (list || []).find((e) => e.id === id);
+      return found ? found.label : (id || '-');
+    }
+
+    function renderCurrent() {
+      const sttSel = engines.selected?.stt;
+      const ttsSel = engines.selected?.tts;
+      head.querySelector('.vc-current').textContent = sttSel || ttsSel
+        ? `${engineLabel('stt', sttSel)} · ${engineLabel('tts', ttsSel)}`
+        : '';
+    }
+
+    function renderMessages() {
+      msgList.replaceChildren(...messages.map((m) => {
+        const bubble = h('div', 'vc-bubble', h('div', 'vc-bubble-who', m.role === 'user' ? tp('You') : tp('AI')),
+          h('div', 'vc-bubble-text', m.content));
+        if (m.error) bubble.append(h('div', 'vc-bubble-error', m.error));
+        if (m.timings) {
+          const ti = m.timings;
+          bubble.append(h('div', 'vc-timings',
+            `${tp('STT')} ${formatSeconds(ti.sttMs)} · ${tp('AI reply')} ${formatSeconds(ti.chatMs)} · `
+            + `${tp('TTS first sound')} ${formatSeconds(ti.ttsFirstSoundMs)} · ${tp('Total')} ${formatSeconds(ti.totalMs)} · `
+            + `${tp('STT engine')} ${ti.sttEngine || '-'} · ${tp('TTS engine')} ${ti.ttsEngine || '-'}`));
+        }
+        return h('div', 'vc-row vc-row-' + m.role, bubble);
+      }));
+      msgList.scrollTop = msgList.scrollHeight;
+    }
+
+    function logTurn(entry) {
+      native('voiceLogAppend', JSON.stringify(entry));
+    }
+
+    function endTurn(assistantMsg, { sttEngine, ttsEngine, ttsFirstSoundMs, chatMs, error }) {
+      const totalMs = turnStart ? Math.round(performance.now() - turnStart) : null;
+      if (assistantMsg) {
+        assistantMsg.timings = { sttMs, chatMs, ttsFirstSoundMs, totalMs, sttEngine, ttsEngine };
+      }
+      renderMessages();
+      logTurn({
+        at: new Date().toISOString(),
+        sttEngine: sttEngine || '',
+        ttsEngine: ttsEngine || '',
+        sttMs: sttMs || 0,
+        chatMs: chatMs || 0,
+        ttsFirstSoundMs: ttsFirstSoundMs || 0,
+        totalMs: totalMs || 0,
+        question: assistantMsg ? (messages[messages.length - 2]?.content || '') : '',
+        answer: assistantMsg ? assistantMsg.content : '',
+        error: error || '',
+      });
+      turnStart = 0;
+      sttMs = null;
+      sttEngineId = null;
+      setMicPhase('idle');
+    }
+
+    function speak(answerMsg, text, sttEngine) {
+      const chatMs = answerMsg.timings?.chatMs ?? null;
+      if (typeof Android === 'undefined' || typeof Android.voiceSpeak !== 'function') {
+        endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs });
+        return;
+      }
+      const utteranceId = ++ttsUtteranceCounter;
+      pendingUtteranceId = utteranceId;
+      let ttsFirstSoundMs = null;
+      setMicPhase('speaking');
+      const clean = filterForSpeech(text);
+      voiceTtsHandlers.set(utteranceId, (r) => {
+        if (!alive) return;
+        if (r.msToFirstSound != null) ttsFirstSoundMs = Number(r.msToFirstSound) || 0;
+        if (r.kind === 'done' || r.kind === 'error') {
+          voiceTtsHandlers.delete(utteranceId);
+          if (pendingUtteranceId === utteranceId) pendingUtteranceId = 0;
+          endTurn(answerMsg, { sttEngine, ttsEngine: r.engineId || engines.selected?.tts, ttsFirstSoundMs, chatMs, error: r.kind === 'error' ? (r.error || '') : '' });
+        }
+      });
+      const started = native('voiceSpeak', utteranceId, clean || text);
+      if (started !== true) {
+        voiceTtsHandlers.delete(utteranceId);
+        pendingUtteranceId = 0;
+        endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs });
+      }
+    }
+
+    function sendToAgent(text, sttEngine) {
+      const userMsg = { role: 'user', content: text };
+      messages.push(userMsg);
+      renderMessages();
+
+      const history = messages
+        .slice(0, -1)
+        .slice(-MAX_HISTORY_TURNS)
+        .map((m) => ({ role: m.role, content: m.content }));
+
+      setMicPhase('thinking');
+      const requestId = ++chatRequestCounter;
+      const chatStart = performance.now();
+      const body = JSON.stringify({ text, history });
+      voiceChatHandlers.set(requestId, (r) => {
+        if (!alive) return;
+        const chatMs = Number(r.ms) || Math.round(performance.now() - chatStart);
+        let parsed = null;
+        try { parsed = JSON.parse(r.body || ''); } catch (_) {}
+        if (r.status >= 200 && r.status < 300 && parsed?.ok && typeof parsed.reply === 'string' && parsed.reply.trim()) {
+          const answerMsg = { role: 'assistant', content: parsed.reply.trim() };
+          messages.push(answerMsg);
+          answerMsg.timings = { chatMs };
+          renderMessages();
+          speak(answerMsg, answerMsg.content, sttEngine);
+        } else {
+          const errorText = parsed?.error || tp('Could not reach the computer.') || tp('No answer.');
+          const answerMsg = { role: 'assistant', content: '', error: errorText };
+          messages.push(answerMsg);
+          renderMessages();
+          endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText });
+        }
+      });
+      const accepted = native('postVoiceChat', requestId, body, CHAT_TIMEOUT_MS);
+      if (accepted !== true) {
+        voiceChatHandlers.delete(requestId);
+        const errorText = tp('Could not reach the computer.');
+        const answerMsg = { role: 'assistant', content: '', error: errorText };
+        messages.push(answerMsg);
+        renderMessages();
+        endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs: 0, error: errorText });
+      }
+    }
+
+    function onSttEvent(r) {
+      if (!alive) return;
+      const kind = r.kind;
+      if (kind === 'started') {
+        setMicPhase('listening');
+        partialText = '';
+        partialRow.hidden = true;
+      } else if (kind === 'partial') {
+        partialText = String(r.text || '');
+        partialRow.textContent = partialText;
+        partialRow.hidden = !partialText;
+      } else if (kind === 'final') {
+        voiceSttHandlers.delete(sttSession);
+        sttSession = 0;
+        partialRow.hidden = true;
+        const text = String(r.text || '').trim();
+        sttMs = Number(r.ms) || null;
+        sttEngineId = r.engineId || engines.selected?.stt || null;
+        if (!text) { setMicPhase('idle'); turnStart = 0; return; }
+        sendToAgent(text, sttEngineId);
+      } else if (kind === 'error') {
+        voiceSttHandlers.delete(sttSession);
+        sttSession = 0;
+        partialRow.hidden = true;
+        setMicPhase('idle');
+        turnStart = 0;
+      }
+    }
+
+    mic.addEventListener('pointerdown', (e) => {
+      haptic();
+      e.preventDefault();
+      if (!hasBridge() || micDown || sttSession) return;
+      micDown = true;
+      const sessionId = ++sttSessionCounter;
+      turnStart = performance.now();
+      const started = native('voiceSttStart', sessionId);
+      if (started !== true) { micDown = false; turnStart = 0; return; }
+      sttSession = sessionId;
+      voiceSttHandlers.set(sessionId, onSttEvent);
+      setMicPhase('listening');
+    });
+    function releaseMic() {
+      if (!micDown) return;
+      micDown = false;
+      if (sttSession) {
+        setMicPhase('transcribing');
+        native('voiceSttStop', sttSession);
+      }
+    }
+    mic.addEventListener('pointerup', releaseMic);
+    mic.addEventListener('pointercancel', releaseMic);
+    mic.addEventListener('pointerleave', releaseMic);
+
+    clearBtn.addEventListener('click', () => {
+      haptic();
+      messages.length = 0;
+      renderMessages();
+    });
+
+    // --- settings ------------------------------------------------------
+    function rowFor(kind, entry) {
+      const key = `${kind}:${entry.id}`;
+      const dl = downloadState.get(key);
+      const downloading = dl?.state === 'downloading';
+      const downloaded = downloading ? false : entry.downloaded;
+      const isSelected = engines.selected?.[kind] === entry.id;
+
+      const info = h('div', 'vc-engine-info',
+        h('div', 'vc-engine-name', entry.label + (isSelected ? ' ✓' : '')),
+        h('div', 'vc-engine-size', formatBytes(entry.bytes)));
+      let stateText = tp('Not downloaded');
+      if (!entry.needsDownload) stateText = '';
+      else if (downloading) stateText = tpv('Downloading {n}%', { n: dl.totalBytes ? Math.round((dl.receivedBytes / dl.totalBytes) * 100) : 0 });
+      else if (downloaded) stateText = tp('Downloaded');
+      if (stateText) info.append(h('div', 'vc-engine-state', stateText));
+      if (downloading) {
+        const pct = dl.totalBytes ? Math.min(100, Math.round((dl.receivedBytes / dl.totalBytes) * 100)) : 0;
+        info.append(h('div', 'vc-progress', h('div', 'vc-progress-bar')));
+        info.lastChild.firstChild.style.width = pct + '%';
+        info.append(h('div', 'vc-engine-bytes', `${formatBytes(dl.receivedBytes)} / ${formatBytes(dl.totalBytes)}`));
+      }
+      if (!entry.available && entry.unavailableReason) info.append(h('div', 'vc-unavailable', entry.unavailableReason));
+
+      const actions = h('div', 'vc-engine-actions');
+      const selectBtn = h('button', 'vc-pick', tp('Select'));
+      selectBtn.type = 'button';
+      selectBtn.disabled = !entry.available || (entry.needsDownload && !downloaded) || isSelected;
+      selectBtn.addEventListener('click', () => {
+        haptic();
+        if (native('voiceSelect', kind, entry.id) === true) refreshEngines();
+      });
+      actions.append(selectBtn);
+      if (entry.needsDownload) {
+        if (downloading) {
+          const cancelBtn = h('button', 'vc-cancel', tp('Cancel'));
+          cancelBtn.type = 'button';
+          cancelBtn.addEventListener('click', () => { haptic(); native('voiceDownloadCancel', kind, entry.id); });
+          actions.append(cancelBtn);
+        } else if (!downloaded) {
+          const dlBtn = h('button', 'vc-dl', tp('Download'));
+          dlBtn.type = 'button';
+          dlBtn.disabled = !entry.available;
+          dlBtn.addEventListener('click', () => {
+            haptic();
+            downloadState.set(key, { state: 'downloading', receivedBytes: 0, totalBytes: entry.bytes });
+            native('voiceDownload', kind, entry.id);
+            renderSettings();
+          });
+          actions.append(dlBtn);
+        } else {
+          const delBtn = h('button', 'vc-del', tp('Delete'));
+          delBtn.type = 'button';
+          delBtn.addEventListener('click', () => { haptic(); native('voiceDelete', kind, entry.id); refreshEngines(); });
+          actions.append(delBtn);
+        }
+      }
+
+      const row = h('div', 'vc-engine-row' + (entry.available ? '' : ' vc-engine-unavailable'), info, actions);
+      return row;
+    }
+
+    function renderSettings() {
+      sttList.replaceChildren(...(engines.stt || []).map((e) => rowFor('stt', e)));
+      ttsList.replaceChildren(...(engines.tts || []).map((e) => rowFor('tts', e)));
+    }
+
+    function refreshEngines() {
+      if (!hasBridge()) return;
+      const raw = native('voiceEngines');
+      if (!raw) return;
+      try { engines = JSON.parse(raw); } catch (_) { return; }
+      engines.stt = engines.stt || [];
+      engines.tts = engines.tts || [];
+      engines.selected = engines.selected || {};
+      renderCurrent();
+      renderSettings();
+    }
+
+    voiceModelHandlers.add((r) => {
+      if (!alive) return;
+      const key = `${r.kind}:${r.id}`;
+      if (r.state === 'downloading') {
+        downloadState.set(key, { state: 'downloading', receivedBytes: Number(r.receivedBytes) || 0, totalBytes: Number(r.totalBytes) || 0 });
+        renderSettings();
+      } else {
+        downloadState.delete(key);
+        refreshEngines();
+      }
+    });
+
+    settingsToggle.addEventListener('click', () => {
+      haptic();
+      view = 'settings';
+      chatView.hidden = true;
+      settingsView.hidden = false;
+      refreshEngines();
+    });
+    backBtn.addEventListener('click', () => {
+      haptic();
+      view = 'chat';
+      settingsView.hidden = true;
+      chatView.hidden = false;
+    });
+
+    if (hasBridge()) refreshEngines();
+
+    return {
+      update() {
+        notReady.hidden = hasBridge();
+        if (!visible()) {
+          if (sttSession) { native('voiceSttCancel', sttSession); voiceSttHandlers.delete(sttSession); sttSession = 0; micDown = false; }
+          if (pendingUtteranceId) { native('voiceSpeakStop'); voiceTtsHandlers.delete(pendingUtteranceId); pendingUtteranceId = 0; }
+          if (micPhase !== 'idle') setMicPhase('idle');
+        }
+      },
+      destroy() {
+        alive = false;
+        if (sttSession) { native('voiceSttCancel', sttSession); voiceSttHandlers.delete(sttSession); sttSession = 0; }
+        if (pendingUtteranceId) { native('voiceSpeakStop'); voiceTtsHandlers.delete(pendingUtteranceId); pendingUtteranceId = 0; }
+      },
+    };
+  },
+};

@@ -38,6 +38,7 @@ import './widgets/pet.js';
 import './widgets/phoneapps.js';
 import './widgets/ha-voice.js';
 import './widgets/phone-files.js';
+import './widgets/voice-chat.js';
 
 // PhoneBox desk panel. Pages are grids of widgets, designed in the agent's settings page.
 // A phone is 12 × 6. A tablet keeps the 12 columns and adds rows, so the page holds more widgets.

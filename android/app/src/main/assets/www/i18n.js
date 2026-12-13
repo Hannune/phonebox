@@ -16030,6 +16030,15 @@
     CATALOG[lang] = { ...(CATALOG[lang] || {}), ...Object.fromEntries(HA_VOICE_CATALOG_KEYS.map((key, index) => [key, values[index]])) };
   }
 
+  const VOICE_CHAT_CATALOG = {
+    en: ['Voice chat', 'Hold to talk', 'Listening…', 'Transcribing…', 'Thinking…', 'Reading the answer…', 'You', 'AI', 'Clear chat', 'Settings', 'Back', 'Speech to text', 'Text to speech', 'Select', 'Download', 'Cancel', 'Delete', 'Not downloaded', 'Downloaded', 'Downloading {n}%', 'Model license: BigScience Open RAIL-M', 'STT', 'AI reply', 'TTS first sound', 'Total', 'STT engine', 'TTS engine', 'Voice features are not ready on this app version yet.', 'Could not reach the computer.', 'No answer.'],
+    ko: ['음성 대화', '누른 채 말하세요', '듣는 중…', '받아쓰는 중…', 'AI 생각 중…', '읽어 주는 중…', '나', 'AI', '대화 지우기', '설정', '뒤로', '받아쓰기', '읽어 주기', '고르기', '내려받기', '취소', '지우기', '안 받음', '받음', '받는 중 {n}%', '모델 라이선스: BigScience Open RAIL-M', '받아쓰기', 'AI 답', '읽어 주기 첫 소리', '전체', '받아쓰기 엔진', '읽어 주기 엔진', '아직 이 앱 버전에서는 음성 기능을 쓸 수 없습니다.', 'PC에 닿지 않았습니다.', '답이 없습니다.'],
+  };
+  const VOICE_CHAT_CATALOG_KEYS = ['Voice chat', 'Hold to talk', 'Listening…', 'Transcribing…', 'Thinking…', 'Reading the answer…', 'You', 'AI', 'Clear chat', 'Settings', 'Back', 'Speech to text', 'Text to speech', 'Select', 'Download', 'Cancel', 'Delete', 'Not downloaded', 'Downloaded', 'Downloading {n}%', 'Model license: BigScience Open RAIL-M', 'STT', 'AI reply', 'TTS first sound', 'Total', 'STT engine', 'TTS engine', 'Voice features are not ready on this app version yet.', 'Could not reach the computer.', 'No answer.'];
+  for (const [lang, values] of Object.entries(VOICE_CHAT_CATALOG)) {
+    CATALOG[lang] = { ...(CATALOG[lang] || {}), ...Object.fromEntries(VOICE_CHAT_CATALOG_KEYS.map((key, index) => [key, values[index]])) };
+  }
+
   const HA_VOICE_CONTROL_CATALOG = {
     en: 'Allow voice requests to Home Assistant from the phone',
     tr: 'Telefon üzerinden Home Assistant’a sesli istek gönderilmesine izin ver',
