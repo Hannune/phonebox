@@ -243,7 +243,7 @@ W['voice-chat'] = {
       const history = messages
         .slice(0, -1)
         .slice(-MAX_HISTORY_TURNS)
-        .map((m) => ({ role: m.role, content: m.content }));
+        .map((m) => ({ role: m.role, text: m.content }));
 
       setMicPhase('thinking');
       const requestId = ++chatRequestCounter;
@@ -251,21 +251,33 @@ W['voice-chat'] = {
       const body = JSON.stringify({ text, history });
       voiceChatHandlers.set(requestId, (r) => {
         if (!alive) return;
-        const chatMs = Number(r.ms) || Math.round(performance.now() - chatStart);
         let parsed = null;
         try { parsed = JSON.parse(r.body || ''); } catch (_) {}
-        if (r.status >= 200 && r.status < 300 && parsed?.ok && typeof parsed.reply === 'string' && parsed.reply.trim()) {
+        const chatMs = Number.isFinite(Number(parsed?.elapsedMs)) ? Number(parsed.elapsedMs) : null;
+        if (!r.status) {
+          const errorText = tp('Could not reach the computer.');
+          const answerMsg = { role: 'assistant', content: '', error: errorText };
+          messages.push(answerMsg);
+          renderMessages();
+          endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText });
+        } else if (r.status < 200 || r.status >= 300) {
+          const errorText = parsed?.error || tp('The computer reported an error.');
+          const answerMsg = { role: 'assistant', content: '', error: errorText };
+          messages.push(answerMsg);
+          renderMessages();
+          endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText });
+        } else if (typeof parsed?.reply !== 'string' || !parsed.reply.trim()) {
+          const errorText = tp('Could not understand the computer\'s reply.');
+          const answerMsg = { role: 'assistant', content: '', error: errorText };
+          messages.push(answerMsg);
+          renderMessages();
+          endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText });
+        } else {
           const answerMsg = { role: 'assistant', content: parsed.reply.trim() };
           messages.push(answerMsg);
           answerMsg.timings = { chatMs };
           renderMessages();
           speak(answerMsg, answerMsg.content, sttEngine);
-        } else {
-          const errorText = parsed?.error || tp('Could not reach the computer.') || tp('No answer.');
-          const answerMsg = { role: 'assistant', content: '', error: errorText };
-          messages.push(answerMsg);
-          renderMessages();
-          endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText });
         }
       });
       const accepted = native('postVoiceChat', requestId, body, CHAT_TIMEOUT_MS);
