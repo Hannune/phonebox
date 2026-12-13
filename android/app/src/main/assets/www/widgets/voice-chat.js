@@ -512,13 +512,16 @@ W['voice-chat'] = {
       const isSelected = engines.selected?.[kind] === entry.id;
 
       const info = h('div', 'vc-engine-info',
-        h('div', 'vc-engine-name', entry.label + (isSelected ? ' ✓' : '')),
-        h('div', 'vc-engine-size', formatBytes(entry.bytes)));
-      let stateText = tp('Not downloaded');
-      if (!entry.needsDownload) stateText = '';
-      else if (downloading) stateText = tpv('Downloading {n}%', { n: dl.totalBytes ? Math.round((dl.receivedBytes / dl.totalBytes) * 100) : 0 });
-      else if (downloaded) stateText = tp('Downloaded');
-      if (stateText) info.append(h('div', 'vc-engine-state', stateText));
+        h('div', 'vc-engine-name', entry.label + (isSelected ? ' ✓' : '')));
+      if (!entry.needsDownload) {
+        info.append(h('div', 'vc-engine-state', tp('No download needed')));
+      } else {
+        info.append(h('div', 'vc-engine-size', formatBytes(entry.bytes)));
+        let stateText = tp('Not downloaded');
+        if (downloading) stateText = tpv('Downloading {n}%', { n: dl.totalBytes ? Math.round((dl.receivedBytes / dl.totalBytes) * 100) : 0 });
+        else if (downloaded) stateText = tp('Downloaded');
+        if (stateText) info.append(h('div', 'vc-engine-state', stateText));
+      }
       if (downloading) {
         const pct = dl.totalBytes ? Math.min(100, Math.round((dl.receivedBytes / dl.totalBytes) * 100)) : 0;
         info.append(h('div', 'vc-progress', h('div', 'vc-progress-bar')));

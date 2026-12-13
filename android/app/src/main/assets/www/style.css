@@ -3017,7 +3017,7 @@ body.e-ink :is(.w-onair.on .oa-sign, .dc-mic.on) {
    Android system bars the same way the rest of the panel does (--android-system-bars-bottom). */
 .w-voice-chat { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; touch-action: pan-y; }
 .w-voice-chat .w-head { display: flex; align-items: center; gap: 8px; flex: none; }
-.vc-current { flex: 1; min-width: 0; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vc-current { flex: 1; min-width: 0; font-size: 11px; color: var(--muted); word-break: break-word; overflow-wrap: anywhere; }
 .vc-settings-btn, .vc-back { flex: none; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .08); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .vc-settings-btn:active, .vc-back:active { background: rgba(255, 255, 255, .18); }
 .vc-note { flex: none; color: var(--muted); font-size: 12.5px; line-height: 1.4; word-break: break-word; overflow-wrap: anywhere; }
