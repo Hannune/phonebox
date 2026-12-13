@@ -48,6 +48,9 @@ sha256: ac40f1b450ef95fdba43dc55df9180bc1cb0b29f509d28ce355b75ba74ccf2ca
 5. On the phone, open PhoneBox and scan the pairing QR code shown in the desktop agent's settings, then confirm
    the matching check code.
 6. In the phone files widget, tap **Add folder** and pick a folder for Claude Code to read from.
+
+<img src="docs/hannune/phone-files-widget.png" width="420" alt="PhoneBox phone files screen on the phone: a switch that lets the computer request files, a second switch for files outside the selected folders that asks each time, and the selected folder listed below">
+
 7. On the computer, register the agent with Claude Code as an MCP server:
 
    ```sh
@@ -58,11 +61,9 @@ sha256: ac40f1b450ef95fdba43dc55df9180bc1cb0b29f509d28ce355b75ba74ccf2ca
 
 <img src="docs/hannune/claude-code-file-read.png" width="320" alt="Claude Code terminal session using the PhoneBox MCP tools to list and read a file from the phone">
 
-A file outside the folders you picked in step 6 isn't fetched automatically. Turning on the phone's "all files
-access" switch only lets the app ask; Claude Code still has to request that file, and the phone still asks you to
+A file outside the folders you picked in step 6 isn't fetched automatically: turning on the phone files widget's
+"Also allow files outside the selected folders" switch only lets the app ask, and the phone still asks you to
 allow it, one request at a time.
-
-<img src="docs/hannune/all-files-access-screen.png" width="320" alt="Android all files access permission screen for PhoneBox, with the toggle switched off">
 
 ## Reaching your server from anywhere
 
