@@ -12,6 +12,7 @@ fun signingValue(name: String): String? =
 android {
     namespace = "net.oxog.phonebox.deskpanel"
     compileSdk = 35
+    ndkVersion = "27.3.13750724"
 
     defaultConfig {
         applicationId = "net.oxog.phonebox.deskpanel"
@@ -20,6 +21,21 @@ android {
         versionCode = 79
         versionName = "0.12.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            abiFilters += setOf("arm64-v8a", "armeabi-v7a")
+        }
+        externalNativeBuild {
+            cmake {
+                cppFlags += "-std=c++17"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/jni/whisper/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     signingConfigs {

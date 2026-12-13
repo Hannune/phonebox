@@ -2,6 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- onnxruntime-android (Supertonic 2 TTS) declares minSdk 24; this app keeps minSdk 21 (Android 5.0,
+         see CONTRIBUTING.md), so its manifest's own minSdk would otherwise fail the merge. Supertonic 2 itself
+         refuses to run below API 24 in code (VoiceTts.kt), so this override is safe: on 21-23 that engine is
+         simply unavailable, nothing in onnxruntime is ever called. -->
+    <uses-sdk tools:overrideLibrary="ai.onnxruntime" />
+
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Phone bridge (clipboard sharing with the paired computer): a foreground service holds the connection, with a

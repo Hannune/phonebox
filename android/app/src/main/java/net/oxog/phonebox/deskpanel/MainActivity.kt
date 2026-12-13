@@ -58,6 +58,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Future
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.Locale
 
 /**
@@ -113,6 +116,94 @@ class MainActivity : Activity(), SensorEventListener {
         synchronized(haVoiceRequestGate) {
             haVoiceRequests.values.forEach { it.cancel(true) }
             haVoiceRequests.clear()
+        }
+    }
+
+    // --------------------------------------------------------------------------- voice chat (voice-chat.js)
+    //
+    // Speech-to-text and text-to-speech engines are built lazily, on first use, and rebuilt whenever the
+    // owner picks a different one in VoiceTtsPrefs; voiceEngineGate protects both against a select racing a
+    // speak/listen. Long work (model prepare, recording/transcribing, speaking, the agent request) all runs on
+    // voiceExecutor, never the WebView's own bridge-call thread, so the panel never freezes waiting on them.
+    private val voiceExecutor = Executors.newCachedThreadPool { r -> Thread(r, "voice-chat").apply { isDaemon = true } }
+    private val voiceEngineGate = Any()
+    private var sttEngine: VoiceSttEngine? = null
+    private var ttsEngine: VoiceTtsEngine? = null
+    private val voiceChatRequestGate = Any()
+    private val voiceChatRequests = mutableMapOf<Int, Future<*>>()
+
+    private fun cancelVoiceChatRequests() {
+        synchronized(voiceChatRequestGate) {
+            voiceChatRequests.values.forEach { it.cancel(true) }
+            voiceChatRequests.clear()
+        }
+    }
+
+    private fun voiceSttScript(sessionId: String, kind: String, text: String, error: String, engineId: String, ms: Long): String =
+        "window.onVoiceStt && window.onVoiceStt(" +
+            JSONObject().put("sessionId", sessionId.toIntOrNull() ?: 0).put("kind", kind).put("text", text)
+                .put("error", error).put("engineId", engineId).put("ms", ms).toString() +
+            ")"
+
+    private fun voiceTtsScript(utteranceId: String, kind: String, error: String, engineId: String, msToFirstSoundMs: Long): String =
+        "window.onVoiceTts && window.onVoiceTts(" +
+            JSONObject().put("utteranceId", utteranceId.toIntOrNull() ?: 0).put("kind", kind)
+                .put("error", error).put("engineId", engineId).put("msToFirstSound", msToFirstSoundMs).toString() +
+            ")"
+
+    private fun voiceModelScript(kind: String, id: String, state: String, receivedBytes: Long, totalBytes: Long, error: String): String =
+        "window.onVoiceModel && window.onVoiceModel(" +
+            JSONObject().put("kind", kind).put("id", id).put("state", state)
+                .put("receivedBytes", receivedBytes).put("totalBytes", totalBytes).put("error", error).toString() +
+            ")"
+
+    private fun deliverVoiceStt(sessionId: String, kind: String, text: String, error: String, engineId: String, ms: Long) {
+        runOnUiThread { if (!destroyed && hasWeb) web.evaluateJavascript(voiceSttScript(sessionId, kind, text, error, engineId, ms), null) }
+    }
+
+    private fun deliverVoiceTts(utteranceId: String, kind: String, error: String, engineId: String, msToFirstSoundMs: Long) {
+        runOnUiThread { if (!destroyed && hasWeb) web.evaluateJavascript(voiceTtsScript(utteranceId, kind, error, engineId, msToFirstSoundMs), null) }
+    }
+
+    private fun deliverVoiceModel(kind: String, id: String, state: String, receivedBytes: Long, totalBytes: Long, error: String) {
+        runOnUiThread { if (!destroyed && hasWeb) web.evaluateJavascript(voiceModelScript(kind, id, state, receivedBytes, totalBytes, error), null) }
+    }
+
+    /** Builds (or reuses) the STT engine VoiceTtsPrefs currently names; null (with VoiceSttFactoryError.lastReason set) if it can't be made. */
+    private fun currentSttEngine(): VoiceSttEngine? = synchronized(voiceEngineGate) {
+        val wanted = VoiceTtsPrefs.sttEngineId(this)
+        val existing = sttEngine
+        if (existing != null && existing.id == wanted) {
+            existing
+        } else {
+            existing?.release()
+            val created = createSttEngine(this, wanted) { sessionId, kind, text, error, engineId, ms -> deliverVoiceStt(sessionId, kind, text, error, engineId, ms) }
+            sttEngine = created
+            created
+        }
+    }
+
+    /** Builds (or reuses) the TTS engine VoiceTtsPrefs currently names; null (with VoiceTtsFactoryError.lastReason set) if it can't be made. */
+    private fun currentTtsEngine(): VoiceTtsEngine? = synchronized(voiceEngineGate) {
+        val wanted = VoiceTtsPrefs.ttsEngineId(this)
+        val existing = ttsEngine
+        if (existing != null && existing.id == wanted) {
+            existing
+        } else {
+            existing?.release()
+            val created = createTtsEngine(this, wanted)
+            // VoiceTtsEngine itself has no callback property (several workers share that interface's shape);
+            // only the concrete engines do, so each is wired up by its own type here.
+            val onResult: VoiceTtsCallback = { utteranceId, kind, error, engineId, msToFirstSoundMs ->
+                deliverVoiceTts(utteranceId, kind, error, engineId, msToFirstSoundMs)
+            }
+            when (created) {
+                is AndroidTtsEngine -> created.callback = onResult
+                is SupertonicTts -> created.callback = onResult
+                null -> {}
+            }
+            ttsEngine = created
+            created
         }
     }
     @Volatile private var resumed = false
@@ -1033,6 +1124,8 @@ class MainActivity : Activity(), SensorEventListener {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == Dictation.PERMISSION_REQUEST)
             dictation.onPermission(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        if (requestCode == AndroidSpeechSttEngine.PERMISSION_REQUEST)
+            (sttEngine as? AndroidSpeechSttEngine)?.onPermission(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
     }
 
     private fun pushPhoneMedia(json: String) {
@@ -1048,6 +1141,9 @@ class MainActivity : Activity(), SensorEventListener {
             torch.set(false)
         }
         cancelHaVoiceRequests()
+        cancelVoiceChatRequests()
+        sttEngine?.cancel("")
+        ttsEngine?.stop()
         link.searchesAutomatically = false
         PhoneMediaMonitor.onChange = null
         dictation.cancel(0) // the microphone is never left open behind another app or a dark screen
@@ -1068,6 +1164,12 @@ class MainActivity : Activity(), SensorEventListener {
         resumed = false
         cancelHaVoiceRequests()
         haVoiceExecutor.shutdownNow()
+        cancelVoiceChatRequests()
+        synchronized(voiceEngineGate) {
+            sttEngine?.release(); sttEngine = null
+            ttsEngine?.release(); ttsEngine = null
+        }
+        voiceExecutor.shutdownNow()
         PhoneMediaMonitor.onChange = null
         standbyDestroyed = true
         standbyHandler.removeCallbacks(standbyTick)
@@ -1730,6 +1832,197 @@ class MainActivity : Activity(), SensorEventListener {
          */
         @JavascriptInterface
         fun updateApp(key: String) { if (ok(key)) runOnUiThread { if (!destroyed) appUpdateLazy.value.start() } }
+
+        // ----------------------------------------------------------------- voice-chat.js
+        //
+        // See voiceEngines() below for the JSON shape and the voice-chat widget's bridge calls, matched one for
+        // one against android/app/src/main/assets/www/widgets/voice-chat.js's `native(method, ...)` calls.
+
+        /** The speech-to-text/text-to-speech engine lists and the owner's current picks (spec section C). */
+        @JavascriptInterface
+        fun voiceEngines(key: String): String = if (ok(key)) VoiceEngines.toJson(this@MainActivity) else "{}"
+
+        @JavascriptInterface
+        fun voiceSelect(key: String, kind: String, id: String): Boolean {
+            if (!ok(key) || (kind != "stt" && kind != "tts")) return false
+            if (!VoiceEngines.isSelectable(this@MainActivity, kind, id)) return false
+            if (kind == "stt") VoiceTtsPrefs.setSttEngineId(this@MainActivity, id) else VoiceTtsPrefs.setTtsEngineId(this@MainActivity, id)
+            return true
+        }
+
+        /** Downloads every [VoiceModelStore] file behind [kind]/[id] (Supertonic 2 is 4 files under one id); progress/result via onVoiceModel. */
+        @JavascriptInterface
+        fun voiceDownload(key: String, kind: String, id: String) {
+            if (!ok(key) || (kind != "stt" && kind != "tts")) return
+            val modelIds = VoiceEngines.modelIdsFor(kind, id)
+            if (modelIds.isEmpty()) return
+            val totalBytes = modelIds.sumOf { VoiceModelStore.modelInfo(it)?.bytes ?: 0L }
+            val perFileReceived = ConcurrentHashMap<String, Long>()
+            val anyFailed = AtomicBoolean(false)
+            val remaining = AtomicInteger(modelIds.size)
+            modelIds.forEach { modelId ->
+                VoiceModelStore.download(
+                    this@MainActivity, modelId,
+                    onProgress = { _, received, _ ->
+                        perFileReceived[modelId] = received
+                        deliverVoiceModel(kind, id, "downloading", perFileReceived.values.sum(), totalBytes, "")
+                    },
+                    onResult = { _, downloadOk, error ->
+                        if (!downloadOk) {
+                            anyFailed.set(true)
+                            val state = if (error == "취소됨") "canceled" else "error"
+                            deliverVoiceModel(kind, id, state, perFileReceived.values.sum(), totalBytes, if (state == "error") (error ?: "내려받기 실패") else "")
+                        }
+                        if (remaining.decrementAndGet() == 0 && !anyFailed.get()) {
+                            deliverVoiceModel(kind, id, "done", totalBytes, totalBytes, "")
+                        }
+                    },
+                )
+            }
+        }
+
+        @JavascriptInterface
+        fun voiceDownloadCancel(key: String, kind: String, id: String) {
+            if (!ok(key)) return
+            VoiceEngines.modelIdsFor(kind, id).forEach { VoiceModelStore.cancelDownload(it) }
+        }
+
+        @JavascriptInterface
+        fun voiceDelete(key: String, kind: String, id: String) {
+            if (!ok(key)) return
+            voiceExecutor.execute {
+                VoiceEngines.modelIdsFor(kind, id).forEach { VoiceModelStore.delete(this@MainActivity, it) }
+                deliverVoiceModel(kind, id, "deleted", 0, 0, "")
+            }
+        }
+
+        /** Starts the picked STT engine for a hold-to-talk turn; results arrive through window.onVoiceStt. */
+        @JavascriptInterface
+        fun voiceSttStart(key: String, sessionId: Int): Boolean {
+            if (!ok(key) || destroyed || !resumed || sessionId <= 0) return false
+            voiceExecutor.execute {
+                val engine = currentSttEngine()
+                if (engine == null) {
+                    deliverVoiceStt(sessionId.toString(), "error", "", VoiceSttFactoryError.lastReason ?: "알 수 없는 엔진", "", 0L)
+                    return@execute
+                }
+                if (!engine.prepare()) {
+                    deliverVoiceStt(sessionId.toString(), "error", "", VoiceSttFactoryError.lastReason ?: "준비되지 않았습니다", engine.id, 0L)
+                    return@execute
+                }
+                engine.start(sessionId.toString())
+            }
+            return true
+        }
+
+        /** The mic button was released: speech is over, deliver the final text. */
+        @JavascriptInterface
+        fun voiceSttStop(key: String, sessionId: Int) { if (ok(key) && sessionId > 0) voiceExecutor.execute { sttEngine?.stop(sessionId.toString()) } }
+
+        @JavascriptInterface
+        fun voiceSttCancel(key: String, sessionId: Int) { if (ok(key) && sessionId > 0) voiceExecutor.execute { sttEngine?.cancel(sessionId.toString()) } }
+
+        /** Test-only: recognizes a WAV bundled in assets/voice-test/ instead of the microphone (no mic on the emulator used to test this). */
+        @JavascriptInterface
+        fun voiceSttFeedAsset(key: String, sessionId: Int, name: String): Boolean {
+            if (!ok(key) || sessionId <= 0 || name.isBlank() || name.contains("..") || name.contains("/")) return false
+            voiceExecutor.execute {
+                val engine = currentSttEngine()
+                if (engine == null) {
+                    deliverVoiceStt(sessionId.toString(), "error", "", VoiceSttFactoryError.lastReason ?: "알 수 없는 엔진", "", 0L)
+                    return@execute
+                }
+                val copy = try {
+                    val dest = java.io.File(cacheDir, "voice-test-$sessionId.wav")
+                    assets.open("voice-test/$name").use { input -> dest.outputStream().use { output -> input.copyTo(output) } }
+                    dest
+                } catch (_: java.io.IOException) {
+                    null
+                }
+                if (copy == null) {
+                    deliverVoiceStt(sessionId.toString(), "error", "", "시험용 음성 파일을 열지 못했습니다", engine.id, 0L)
+                    return@execute
+                }
+                engine.transcribeFile(sessionId.toString(), copy)
+            }
+            return true
+        }
+
+        /** Reads [text] aloud with the picked TTS engine; progress/result via window.onVoiceTts. */
+        @JavascriptInterface
+        fun voiceSpeak(key: String, utteranceId: Int, text: String): Boolean {
+            if (!ok(key) || destroyed || !resumed || utteranceId <= 0 || text.isBlank()) return false
+            voiceExecutor.execute {
+                val engine = currentTtsEngine()
+                if (engine == null) {
+                    deliverVoiceTts(utteranceId.toString(), "error", VoiceTtsFactoryError.lastReason ?: "알 수 없는 엔진", "", 0L)
+                    return@execute
+                }
+                if (!engine.prepare()) {
+                    deliverVoiceTts(utteranceId.toString(), "error", "읽어 주기를 준비하지 못했습니다", engine.id, 0L)
+                    return@execute
+                }
+                engine.speak(utteranceId.toString(), text)
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun voiceSpeakStop(key: String) { if (ok(key)) voiceExecutor.execute { ttsEngine?.stop() } }
+
+        /**
+         * Relays the phone's recognized text (and conversation history) to the PC agent's POST /api/voicechat and
+         * returns its reply text; modeled on postHaVoice above. The path is fixed (VoiceChatRequest.PATH), unlike
+         * postHaVoice: the widget is not on the page's agent-path allow-list, it calls this bridge method directly.
+         */
+        @JavascriptInterface
+        fun postVoiceChat(key: String, requestId: Int, bodyJson: String, timeoutMs: Int): Boolean {
+            if (!ok(key) || destroyed || !resumed || !VoiceChatRequest.accepted(requestId, bodyJson, timeoutMs)) return false
+            return try {
+                synchronized(voiceChatRequestGate) {
+                    val startedAtNanos = System.nanoTime()
+                    val future = voiceExecutor.submit {
+                        try {
+                            val reply = link.request(
+                                "POST",
+                                VoiceChatRequest.PATH,
+                                bodyJson.toByteArray(Charsets.UTF_8),
+                                "application/json",
+                                timeoutMs,
+                            )
+                            val text = try {
+                                reply.body.bufferedReader(Charsets.UTF_8).use { it.readText().take(64 * 1024) }
+                            } catch (_: Exception) {
+                                ""
+                            }
+                            val ms = (System.nanoTime() - startedAtNanos) / 1_000_000L
+                            val deliver = synchronized(voiceChatRequestGate) { voiceChatRequests.remove(requestId) != null }
+                            if (deliver && !destroyed && resumed) {
+                                val script = VoiceChatRequest.resultScript(requestId, reply.code, text, ms)
+                                runOnUiThread { if (!destroyed && resumed && hasWeb) web.evaluateJavascript(script, null) }
+                            }
+                        } catch (_: Exception) {
+                            val ms = (System.nanoTime() - startedAtNanos) / 1_000_000L
+                            val deliver = synchronized(voiceChatRequestGate) { voiceChatRequests.remove(requestId) != null }
+                            if (deliver && !destroyed && resumed) {
+                                val script = VoiceChatRequest.resultScript(requestId, 0, "", ms)
+                                runOnUiThread { if (!destroyed && resumed && hasWeb) web.evaluateJavascript(script, null) }
+                            }
+                        }
+                    }
+                    voiceChatRequests[requestId] = future
+                }
+                true
+            } catch (_: RejectedExecutionException) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun voiceLogAppend(key: String, lineJson: String) { if (ok(key)) voiceExecutor.execute { VoiceLog.append(this@MainActivity, lineJson) } }
+
+        @JavascriptInterface
+        fun voiceLogPath(key: String): String = if (ok(key)) VoiceLog.voiceLogPath(this@MainActivity) else ""
     }
 
     companion object {
