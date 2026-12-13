@@ -166,7 +166,7 @@ class WhisperStt(
         const val SAMPLE_RATE_HZ = 16_000
         private const val MIN_BUFFER_BYTES = 4096
         private const val MAX_MS = 60_000L
-        private const val THREADS = 4
+        private const val THREADS = 1
 
         /**
          * A minimal WAV reader for [transcribeFile] (no microphone on the emulator used to test this): skips the

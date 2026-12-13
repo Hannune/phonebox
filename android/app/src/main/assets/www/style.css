@@ -3046,6 +3046,11 @@ body.e-ink :is(.w-onair.on .oa-sign, .dc-mic.on) {
 .vc-clear { flex: none; min-height: 52px; min-width: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, .08); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .vc-clear:active { background: rgba(255, 255, 255, .18); }
 
+.vc-test-send-bar { display: flex; align-items: center; gap: 8px; flex: none; }
+.vc-test-input { flex: 1; min-width: 0; min-height: 40px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .06); color: var(--text); font-size: 13px; padding: 0 12px; }
+.vc-test-send { flex: none; min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .08); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.vc-test-send:active { background: rgba(255, 255, 255, .18); }
+
 .vc-settings-view {
   display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; overflow-y: auto;
   padding-bottom: max(0px, var(--android-system-bars-bottom, 0px));
