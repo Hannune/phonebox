@@ -150,6 +150,8 @@ public sealed class AgentConfig
     /// <summary>The phone's microphone, played into a virtual audio cable (Windows; off by default).</summary>
     public PhoneMicConfig PhoneMic { get; set; } = new();
     public PhoneFetchConfig PhoneFetch { get; set; } = new();
+    /// <summary>Voice chat relay: the phone sends recognized text and gets back a local LLM's reply text (off by default, no address set).</summary>
+    public VoiceChatConfig VoiceChat { get; set; } = new();
 
     private PhoneConfig? PhoneFor(string? deviceId) =>
         string.IsNullOrWhiteSpace(deviceId) ? null : Phones.FirstOrDefault(p => p.Id == deviceId);
@@ -240,6 +242,8 @@ public sealed class AgentConfig
         // the bridge switches: the phone's Phone bridge screen follows them (nothing here is a secret). "supported" is what the
         // panel's Phone bridge button waits for: on Windows and Linux there is no bridge, and the screen could only say so.
         bridge = new { Bridge.Clipboard, Bridge.Notifications, Bridge.CopyCodes, supported = bridgeExists ?? BridgeConfig.PlatformHasBridge },
+        // voice chat relay: only whether it is set up, never the server address or model name
+        voiceChat = new { VoiceChat.Enabled },
         // Home Assistant dashboard widget: the server's address, which the phone opens itself; the token stays here.
         // Sent only while a page this phone shows has such a widget; with a .local name, its IP addresses to try too (HaAddress).
         homeAssistant = PagesFor(deviceId).SelectMany(p => p.Widgets ?? []).SelectMany(w => new[] { w }.Concat(StackWidgets.Children(w)
@@ -657,6 +661,28 @@ public sealed class PhoneFetchConfig
     public bool PhoneOutsideAllowed { get; set; } = false;
     /// <summary>Reported by the phone; true only once it holds the OS permission that outside-folder requests need.</summary>
     public bool PhoneOutsideHasPermission { get; set; } = false;
+}
+
+/// <summary>
+/// Settings for the voice chat relay: the phone sends text it recognized from speech, and the agent asks a local,
+/// OpenAI-compatible LLM server for a reply, which the phone reads aloud. No audio passes through the agent.
+/// </summary>
+public sealed class VoiceChatConfig
+{
+    /// <summary>Allow the voice chat relay endpoint at all.</summary>
+    public bool Enabled { get; set; } = false;
+    /// <summary>The OpenAI-compatible server's address (for example "http://127.0.0.1:8080"), without a path. Never sent to the phone.</summary>
+    public string BaseUrl { get; set; } = "";
+    /// <summary>The model name to ask for.</summary>
+    public string Model { get; set; } = "";
+    /// <summary>The system prompt sent ahead of the conversation.</summary>
+    public string SystemPrompt { get; set; } = "한국어로 짧게, 두세 문장으로 답한다. 제목, 굵은 글씨, 목록, 이모지를 쓰지 않는다. 말하듯이 답한다.";
+    /// <summary>The reply's token budget.</summary>
+    public int MaxTokens { get; set; } = 300;
+    /// <summary>Seconds to wait for the LLM server to answer.</summary>
+    public int TimeoutSeconds { get; set; } = 60;
+    /// <summary>The most turns of the phone's own conversation history sent along with the new text.</summary>
+    public int HistoryTurns { get; set; } = 8;
 }
 
 public sealed class ClaudeConfig

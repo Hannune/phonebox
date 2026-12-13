@@ -205,6 +205,9 @@ public static class Lan
         // is sent as free text to the local Agent and then to this user's Home Assistant conversation API. /api/ha/test
         // stays local; this is the paired phone operation that needs the allow-list entry.
         || path == "/api/conversation/process"
+        // Voice chat relay: a paired-phone action the same way. The phone's recognized text is forwarded to the
+        // local LLM server configured in Settings; only its reply text comes back.
+        || path == "/api/voicechat"
         // the Synced lyrics widget: the playing track's lyrics (LRCLIB is asked only for a widget with its lookup on)
         || path == "/api/lyrics" || path == "/api/wallpaper" || path == "/api/font" || path == "/api/llamaswap"
         // the Pet widget's characters: a character's frame list and its PNG frames (read-only, <config dir>/pets); the

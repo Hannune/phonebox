@@ -159,6 +159,7 @@ builder.Services.AddSingleton<ApprovalStore>();
 builder.Services.AddSingleton(sp => new PhoneFiles(sp.GetRequiredService<ConfigStore>(), sp.GetRequiredService<BridgeStream>(), sp.GetRequiredService<ApprovalStore>(), sp.GetRequiredService<ILogger<PhoneFiles>>(), () => ApprovalStore.PhoneConnected, configDir));
 builder.Services.AddSingleton<CopilotApprovals>();
 builder.Services.AddSingleton<HomeAssistant>();
+builder.Services.AddSingleton<VoiceChat>();
 builder.Services.AddSingleton<AppConsole>();
 builder.Services.AddSingleton<Dictation>();
 builder.Services.AddSingleton<SpectrumAnalyzer>();
@@ -1071,6 +1072,21 @@ app.MapPost("/api/conversation/process", async (string? widget, HttpRequest req,
         : Results.Json(new { error = result.Error, errorCode = result.ErrorCode, status = result.Status }, statusCode: result.Status);
 });
 
+// Voice chat relay (no widget needed): the phone sends recognized speech text and its own conversation history,
+// and the Agent asks the local LLM server configured in Settings and returns only the reply text. No audio passes
+// through here; the phone does its own speech recognition and text-to-speech.
+app.MapPost("/api/voicechat", async (VoiceChatRequestBody? body, VoiceChat chat, CancellationToken ct) =>
+{
+    var history = body?.History?
+        .Where(t => t.Role is "user" or "assistant" && t.Text is not null)
+        .Select(t => new VoiceChatTurn(t.Role!, t.Text!))
+        .ToList();
+    var result = await chat.AskAsync(body?.Text, history, ct);
+    return result.Error is null
+        ? Results.Ok(new { ok = true, reply = result.Reply, model = result.Model, elapsedMs = result.ElapsedMs })
+        : Results.Json(new { error = result.Error }, statusCode: result.Status);
+});
+
 // App console (widget): the focused app's profile (labels only) and its keys, by profile id and slot.
 app.MapGet("/api/console", (string? widget, HttpRequest req, AppConsole console) =>
 {
@@ -1954,6 +1970,13 @@ internal sealed record PairClaim(string? Code);
 
 /// <summary>Body of POST /api/conversation/process.</summary>
 internal sealed record HomeAssistantVoiceRequest(string? Text);
+
+/// <summary>One earlier turn in the body of POST /api/voicechat.</summary>
+internal sealed record VoiceChatRequestTurn(string? Role, string? Text);
+
+/// <summary>Body of POST /api/voicechat: the phone's newly recognized text and, optionally, its own record of the
+/// conversation so far (oldest first).</summary>
+internal sealed record VoiceChatRequestBody(string? Text, List<VoiceChatRequestTurn>? History);
 
 public partial class Program
 {
