@@ -1933,8 +1933,10 @@ class MainActivity : Activity(), SensorEventListener {
                     return@execute
                 }
                 val copy = try {
-                    val dest = java.io.File(cacheDir, "voice-test-$sessionId.wav")
-                    assets.open("voice-test/$name").use { input -> dest.outputStream().use { output -> input.copyTo(output) } }
+                    val dest = java.io.File(cacheDir, "voice-test-$name")
+                    if (!dest.exists()) {
+                        assets.open("voice-test/$name").use { input -> dest.outputStream().use { output -> input.copyTo(output) } }
+                    }
                     dest
                 } catch (_: java.io.IOException) {
                     null

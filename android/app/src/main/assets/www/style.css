@@ -3068,3 +3068,26 @@ body.e-ink :is(.w-onair.on .oa-sign, .dc-mic.on) {
 .vc-pick:active, .vc-dl:active, .vc-cancel:active, .vc-del:active { background: rgba(255, 255, 255, .18); }
 .vc-pick:disabled, .vc-dl:disabled { opacity: .4; }
 .vc-license { flex: none; font-size: 11px; color: var(--muted); line-height: 1.4; word-break: break-word; overflow-wrap: anywhere; padding-bottom: 8px; }
+
+/* ---------- voice-chat: sample-voice STT test ---------- */
+.vc-test-section { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.vc-test-note { font-size: 11px; color: var(--muted); word-break: break-word; overflow-wrap: anywhere; white-space: pre-wrap; }
+.vc-test-bar { display: flex; gap: 8px; flex: none; }
+.vc-test-run, .vc-test-stop {
+  flex: none; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px;
+  background: rgba(255, 255, 255, .08); font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+.vc-test-run:active, .vc-test-stop:active { background: rgba(255, 255, 255, .18); }
+.vc-test-run:disabled { opacity: .4; }
+.vc-test-status { font-size: 12px; color: var(--muted); word-break: break-word; overflow-wrap: anywhere; white-space: pre-wrap; }
+.vc-test-results { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.vc-test-row {
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;
+  background: rgba(255, 255, 255, .05); font-size: 12px; word-break: break-word; overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.vc-test-file { font-weight: 600; }
+.vc-test-original, .vc-test-transcribed { color: var(--text); }
+.vc-test-ms { color: var(--muted); font-size: 11px; }
+.vc-test-match { color: #4ade80; font-weight: 600; }
+.vc-test-mismatch { color: #f87171; font-weight: 600; }
+.vc-test-error { color: #f87171; }

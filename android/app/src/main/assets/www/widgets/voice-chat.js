@@ -14,6 +14,26 @@ const hasBridge = () => typeof Android !== 'undefined' && !!window.__phoneboxKey
 const CHAT_TIMEOUT_MS = 40_000;
 const MAX_HISTORY_TURNS = 8;
 
+// Fallback sentences for the sample-voice test, used only if `../voice-test/ko.json` cannot be fetched
+// (the real file, shipped at assets/voice-test/ko.json, is read first).
+const VOICE_TEST_FALLBACK = [
+  { file: 'ko1.wav', text: '안녕하세요, 오늘 날씨 어때요?' },
+  { file: 'ko2.wav', text: '김치찌개 끓이는 법 알려줘' },
+  { file: 'ko3.wav', text: '내일 아침 일곱 시에 깨워 줘' },
+  { file: 'ko4.wav', text: '지금 몇 시인지 알려 줄래?' },
+  { file: 'ko5.wav', text: '회의 자료를 정리해서 보내 주세요' },
+];
+let voiceTestSentencesPromise = null;
+function loadVoiceTestSentences() {
+  if (!voiceTestSentencesPromise) {
+    voiceTestSentencesPromise = fetch('../voice-test/ko.json')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('bad status'))))
+      .then((list) => (Array.isArray(list) && list.length ? list : VOICE_TEST_FALLBACK))
+      .catch(() => VOICE_TEST_FALLBACK);
+  }
+  return voiceTestSentencesPromise;
+}
+
 let sttSessionCounter = 0;
 let chatRequestCounter = 0;
 let ttsUtteranceCounter = 0;
@@ -125,8 +145,121 @@ W['voice-chat'] = {
     const ttsList = h('div', 'vc-engine-list');
     const license = h('div', 'vc-license',
       `${tp('Model license: BigScience Open RAIL-M')} — https://huggingface.co/Supertone/supertonic-2`);
-    const settingsView = h('div', 'vc-settings-view', backBtn, sttHeading, sttList, ttsHeading, ttsList, license);
+
+    // --- sample-voice STT test -------------------------------------------
+    const testHeading = h('div', 'vc-section-title', tp('Test dictation with sample voices'));
+    const testNote = h('div', 'vc-test-note', tp('Test the speech-to-text engine you picked without a microphone, using 5 Korean sample sentences.'));
+    const testRunBtn = h('button', 'vc-test-run', tp('Run test'));
+    testRunBtn.type = 'button';
+    const testStopBtn = h('button', 'vc-test-stop', tp('Stop test'));
+    testStopBtn.type = 'button';
+    testStopBtn.hidden = true;
+    const testBar = h('div', 'vc-test-bar', testRunBtn, testStopBtn);
+    const testStatus = h('div', 'vc-test-status', '');
+    testStatus.hidden = true;
+    const testResults = h('div', 'vc-test-results');
+    const testSection = h('div', 'vc-test-section', testHeading, testNote, testBar, testStatus, testResults);
+
+    const settingsView = h('div', 'vc-settings-view', backBtn, sttHeading, sttList, testSection, ttsHeading, ttsList, license);
     settingsView.hidden = true;
+
+    let testRunning = false;
+    let testStopRequested = false;
+    let testSession = 0;
+
+    function renderTestRow(entry) {
+      const row = h('div', 'vc-test-row');
+      row.append(h('div', 'vc-test-file', entry.file));
+      row.append(h('div', 'vc-test-original', `${tp('Original')}: ${entry.text}`));
+      row.append(h('div', 'vc-test-transcribed', `${tp('Transcribed')}: ${entry.transcribed ?? '…'}`));
+      if (entry.ms != null) row.append(h('div', 'vc-test-ms', formatSeconds(entry.ms)));
+      if (entry.matched != null) row.append(h('div', entry.matched ? 'vc-test-match' : 'vc-test-mismatch', entry.matched ? tp('Match') : tp('Mismatch')));
+      if (entry.error) row.append(h('div', 'vc-test-error', entry.error));
+      return row;
+    }
+
+    function renderTestRows(rows) {
+      testResults.replaceChildren(...rows.map(renderTestRow));
+    }
+
+    function logTestTurn(entry, answer, sttMs, error) {
+      native('voiceLogAppend', JSON.stringify({
+        at: new Date().toISOString(),
+        sttEngine: engines.selected?.stt || '',
+        ttsEngine: '',
+        sttMs: sttMs || 0,
+        chatMs: 0,
+        ttsFirstSoundMs: 0,
+        totalMs: 0,
+        question: `[시험] ${entry.text}`,
+        answer: answer || '',
+        error: error || '',
+      }));
+    }
+
+    function feedOneAsset(entry) {
+      return new Promise((resolve) => {
+        const sessionId = ++sttSessionCounter;
+        testSession = sessionId;
+        const startedAt = performance.now();
+        voiceSttHandlers.set(sessionId, (r) => {
+          if (r.kind === 'final' || r.kind === 'error') {
+            voiceSttHandlers.delete(sessionId);
+            if (testSession === sessionId) testSession = 0;
+            const ms = Number(r.ms) || Math.round(performance.now() - startedAt);
+            const text = String(r.text || '');
+            const error = r.kind === 'error' ? (r.error || '') : '';
+            logTestTurn(entry, text, ms, error);
+            resolve({ text, ms, error });
+          }
+        });
+        const started = native('voiceSttFeedAsset', sessionId, entry.file);
+        if (started !== true) {
+          voiceSttHandlers.delete(sessionId);
+          testSession = 0;
+          resolve({ text: '', ms: 0, error: tp('Could not reach the computer.') });
+        }
+      });
+    }
+
+    async function runVoiceTest() {
+      if (testRunning) return;
+      if (!hasBridge()) return;
+      if (engines.selected?.stt === 'android_builtin') {
+        testStatus.hidden = false;
+        testStatus.textContent = tp('This engine does not support file-based testing; test it with the microphone instead.');
+        return;
+      }
+      testRunning = true;
+      testStopRequested = false;
+      testRunBtn.disabled = true;
+      testStopBtn.hidden = false;
+      testStatus.hidden = false;
+      const sentences = await loadVoiceTestSentences();
+      const rows = sentences.map((s) => ({ file: s.file, text: s.text, transcribed: null, ms: null, matched: null, error: '' }));
+      renderTestRows(rows);
+      for (let i = 0; i < rows.length; i++) {
+        if (testStopRequested) break;
+        testStatus.textContent = tpv('Testing {n}/5…', { n: i + 1 });
+        const result = await feedOneAsset(rows[i]);
+        rows[i].transcribed = result.text;
+        rows[i].ms = result.ms;
+        rows[i].matched = result.error ? null : result.text.trim() === rows[i].text.trim();
+        rows[i].error = result.error;
+        renderTestRows(rows);
+      }
+      testRunning = false;
+      testRunBtn.disabled = false;
+      testStopBtn.hidden = true;
+      testStatus.hidden = true;
+    }
+
+    testRunBtn.addEventListener('click', () => { haptic(); runVoiceTest(); });
+    testStopBtn.addEventListener('click', () => {
+      haptic();
+      testStopRequested = true;
+      if (testSession) { native('voiceSttCancel', testSession); voiceSttHandlers.delete(testSession); testSession = 0; }
+    });
 
     box.append(head, notReady, chatView, settingsView);
 
@@ -465,12 +598,14 @@ W['voice-chat'] = {
           if (sttSession) { native('voiceSttCancel', sttSession); voiceSttHandlers.delete(sttSession); sttSession = 0; micDown = false; }
           if (pendingUtteranceId) { native('voiceSpeakStop'); voiceTtsHandlers.delete(pendingUtteranceId); pendingUtteranceId = 0; }
           if (micPhase !== 'idle') setMicPhase('idle');
+          if (testRunning) { testStopRequested = true; if (testSession) { native('voiceSttCancel', testSession); voiceSttHandlers.delete(testSession); testSession = 0; } }
         }
       },
       destroy() {
         alive = false;
         if (sttSession) { native('voiceSttCancel', sttSession); voiceSttHandlers.delete(sttSession); sttSession = 0; }
         if (pendingUtteranceId) { native('voiceSpeakStop'); voiceTtsHandlers.delete(pendingUtteranceId); pendingUtteranceId = 0; }
+        if (testRunning) { testStopRequested = true; if (testSession) { native('voiceSttCancel', testSession); voiceSttHandlers.delete(testSession); testSession = 0; } }
       },
     };
   },
