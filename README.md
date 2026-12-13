@@ -31,12 +31,15 @@ The long-term goal is something closer to a real assistant: you talk, it works, 
 
 ## Installing the phone file fetch test build
 
-This is a debug test build, not a store release. No GitHub Release is published yet for this fork; once one exists,
-the download link and a QR code for it will go here.
+This is a debug test build, not a store release.
 
-<!-- QR code for the release APK goes here once the Releases URL exists -->
+Download: https://github.com/Hannune/phonebox/releases/download/v0.11.3/PhoneBox-hannune-0.11.3-debug.apk
 
-1. Download the APK from this fork's Releases page once it is published.
+sha256: ac40f1b450ef95fdba43dc55df9180bc1cb0b29f509d28ce355b75ba74ccf2ca
+
+<img src="docs/hannune/release-qr-v0.11.3.png" width="200" alt="QR code for the 0.11.3 debug APK download link">
+
+1. Download the APK from the link above, or scan the QR code with the phone.
 2. If PhoneBox is already installed on the phone, installing this APK over it keeps your pairing and the folders
    you already picked.
 3. Android's Play Protect can warn that the app isn't recognized, since it isn't distributed through the Play
@@ -53,9 +56,13 @@ the download link and a QR code for it will go here.
 
    Replace `/path/to/PhoneBoxAgent` with the path to the built agent executable.
 
+<img src="docs/hannune/claude-code-file-read.png" width="320" alt="Claude Code terminal session using the PhoneBox MCP tools to list and read a file from the phone">
+
 A file outside the folders you picked in step 6 isn't fetched automatically. Turning on the phone's "all files
 access" switch only lets the app ask; Claude Code still has to request that file, and the phone still asks you to
 allow it, one request at a time.
+
+<img src="docs/hannune/all-files-access-screen.png" width="320" alt="Android all files access permission screen for PhoneBox, with the toggle switched off">
 
 ## Reaching your server from anywhere
 
