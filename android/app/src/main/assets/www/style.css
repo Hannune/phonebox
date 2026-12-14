@@ -131,7 +131,7 @@ button { font: inherit; color: inherit; background: none; border: 0; }
   scroll-snap-align: start;
   scroll-snap-stop: always;
   padding: max(10px, var(--shift-clear-top, 0px), var(--android-system-bars-top, 0px)) var(--pad-r)
-    max(17px, var(--shift-clear-bottom, 0px), var(--android-system-bars-bottom, 0px)) var(--pad-l);
+    max(17px, var(--shift-clear-bottom, 0px), calc(var(--android-system-bars-bottom, 0px) + 17px)) var(--pad-l);
 }
 .grid {
   height: 100%;
@@ -162,7 +162,10 @@ button { font: inherit; color: inherit; background: none; border: 0; }
 
 /* ---------- dots, page title, overview ---------- */
 #dots {
-  position: fixed; left: 50%; bottom: 0; transform: translateX(-50%);
+  /* bottom:0 alone sits under a shown 3-button/gesture bar: the WebView draws edge-to-edge and the bars only
+     overlay on top (see --android-system-bars-bottom's comment at the top of this file), so the dots need the
+     same offset .page's own padding already gets. */
+  position: fixed; left: 50%; bottom: var(--android-system-bars-bottom, 0px); transform: translateX(-50%);
   display: flex; align-items: center; gap: 0; padding: 0 10px 0 4px; z-index: 6;
   max-width: calc(100vw - 16px);
   border-radius: 999px; border: 1px solid transparent;
@@ -182,7 +185,7 @@ body.dots-hidden #dots { display: none; }
 #dots .dot-ic, #dots .dot-nm { display: none; }
 #dots.pagebar {
   gap: 4px; padding: 4px; border-color: var(--line); background: rgba(14, 17, 22, 0.94);
-  border-radius: 16px; bottom: 6px; max-width: calc(100vw - 12px); overflow: hidden;
+  border-radius: 16px; bottom: max(6px, var(--android-system-bars-bottom, 0px)); max-width: calc(100vw - 12px); overflow: hidden;
 }
 #dots.pagebar .dot {
   width: auto; height: 40px; min-width: 0; max-width: 140px; flex: 0 1 auto; gap: 6px; padding: 0 12px;
@@ -2585,10 +2588,10 @@ html.beat-3 .dc-mic.on { opacity: .7; }
 .dt-key.mod.on { color: var(--text); background: rgba(167, 139, 250, .25); border-color: rgba(167, 139, 250, .6); }
 /* Settings › Display › controls at the top (#181): the page dots and the Allow / Deny buttons move up, for a panel that
    stands below the screen, where the bottom edge is hard to reach */
-body.controls-top #dots { bottom: auto; top: 0; }
+body.controls-top #dots { bottom: auto; top: var(--android-system-bars-top, 0px); }
 body.controls-top #ptitle { top: 34px; }
 /* the space the dots need moves from the bottom to the top */
-body.controls-top .page { padding-top: max(17px, var(--shift-clear-top, 0px), var(--android-system-bars-top, 0px)); padding-bottom: max(10px, var(--android-system-bars-bottom, 0px)); }
+body.controls-top .page { padding-top: max(17px, var(--shift-clear-top, 0px), calc(var(--android-system-bars-top, 0px) + 17px)); padding-bottom: max(10px, var(--android-system-bars-bottom, 0px)); }
 /* the header stays first; the buttons come right after it, above the request */
 body.controls-top .ap-head { order: -2; }
 body.controls-top .ap-foot { order: -1; margin-bottom: 4px; }

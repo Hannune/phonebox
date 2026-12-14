@@ -135,10 +135,13 @@ html[data-theme="depth"] #dots {
   border-color: transparent;
   box-shadow: var(--dp-glass), var(--dp-sh-far);
 }
-html[data-theme="depth"] #dots:not(.pagebar) { bottom: 4px; bottom: max(4px, env(safe-area-inset-bottom, 0px)); padding: 0 6px; }
+/* env(safe-area-inset-bottom) does not see the system bars at all (style.css's --android-system-bars-top/bottom
+   comment explains why: the display cutout only, not the status/navigation bar), so a shown 3-button or gesture
+   bar used to sit on top of this capsule; --android-system-bars-bottom is the one that tracks it. */
+html[data-theme="depth"] #dots:not(.pagebar) { bottom: max(4px, var(--android-system-bars-bottom, 0px)); padding: 0 6px; }
 /* room under the cards for the capsule (style.css keeps 17px for bare dots); Page edge padding in Appearance still wins,
    appearance.js sets it on the page itself */
-html[data-theme="depth"] body:not(.dots-hidden):not(.pagebar-docked) .page { padding-bottom: 32px; }
+html[data-theme="depth"] body:not(.dots-hidden):not(.pagebar-docked) .page { padding-bottom: calc(var(--android-system-bars-bottom, 0px) + 32px); }
 /* style.css gives every .dot.on the status line's green glow; a page button must not take it */
 html[data-theme="depth"] #dots .dot { box-shadow: none; background: transparent; }
 html[data-theme="depth"] #dots i { background: var(--dim); transition: width .35s cubic-bezier(.3, 1.4, .45, 1), background .25s, transform .15s; }
