@@ -1,4 +1,4 @@
-import { h, haptic, idle, tp, tpv } from '../main.js';
+import { h, haptic, idle, tp, tpv, cfg, store, api } from '../main.js';
 import { W } from '../registry.js';
 
 // Tap-and-hold voice conversation: records on the phone, sends the transcript to the PC agent's
@@ -13,6 +13,24 @@ const hasBridge = () => typeof Android !== 'undefined' && !!window.__phoneboxKey
 
 const CHAT_TIMEOUT_MS = 40_000;
 const MAX_HISTORY_TURNS = 8;
+
+// Which PC endpoint a turn is sent to: 'gemma' (the existing /api/voicechat, answered directly) or 'relay'
+// (/api/voicechat/relay, the agent hands it to a separate Claude-dispatch process and answers with a short
+// ack). Persisted the same way this widget already persists nothing else user-facing — store.get/set, the
+// localStorage wrapper every other widget's saved settings use (see controls.js's stopwatch, main.js's "aod").
+const VOICE_CHAT_MODE_KEY = 'voiceChatMode';
+const voiceModePath = (mode) => (mode === 'relay' ? '/api/voicechat/relay' : '/api/voicechat');
+
+// VoiceChatRelay.cs (agent side) returns these as machine-readable codes, never a sentence, so the phone
+// can show them translated; unrecognized codes (e.g. the non-relay path's own error text) fall through unchanged.
+const RELAY_ERROR_TEXT = {
+  relay_disabled: () => tp('The computer has not turned this mode on yet.'),
+  relay_unreachable: () => tp('Could not reach the relay.'),
+  relay_bad_answer: () => tp("Could not understand the relay's reply."),
+  empty_text: () => tp('Nothing to send.'),
+  text_too_long: () => tp('The message is too long.'),
+};
+const relayErrorText = (code) => (code && RELAY_ERROR_TEXT[code] ? RELAY_ERROR_TEXT[code]() : null);
 
 // Fallback sentences for the sample-voice test, used only if `../voice-test/ko.json` cannot be fetched
 // (the real file, shipped at assets/voice-test/ko.json, is read first).
@@ -103,6 +121,52 @@ window.onVoiceModel = (r) => {
   for (const handler of [...voiceModelHandlers]) handler(r || {});
 };
 
+// --- "voicechat.say" events (agent pushes a reply for the Claude-relay mode) -----------------------
+// main.js's handleEvent() calls this straight from the agent's push/poll stream (not the native bridge: this one
+// is not a reply to a phone-initiated request, so there is no requestId to key a Map by). Every mounted
+// 'voice-chat' widget instance (normally exactly one) registers a receiver below to show and, in turn, read the
+// message; fanning out here rather than keeping one shared queue keeps each instance's own mic-phase/visibility
+// gating (see pumpSayQueue() in create()) the only thing deciding when it actually speaks.
+const voiceChatSayReceivers = new Set();
+// The agent's own small backlog for this (see agent's VoiceChatSayStore.cs — separate from the general push/poll
+// path, whose events are dropped after a minute): sayRecentSeq numbers one run of the agent's "voicechat.say"
+// deliveries, present on both this live push and GET /api/voicechat/say/recent's backfill, so whichever arrives
+// first is kept and the other is dropped here instead of read twice. seenSayRecentSeqs is capped: unbounded growth
+// would leak over a long-running panel, and only recent seqs can ever repeat anyway.
+let maxSayRecentSeq = 0;
+const seenSayRecentSeqs = new Set();
+function sayRecentSeqIsNew(seq) {
+  if (!seq) return true; // an older agent without this field: cannot dedupe, so always accept (previous behavior)
+  if (seenSayRecentSeqs.has(seq)) return false;
+  seenSayRecentSeqs.add(seq);
+  if (seenSayRecentSeqs.size > 200) seenSayRecentSeqs.delete(seenSayRecentSeqs.values().next().value);
+  if (seq > maxSayRecentSeq) maxSayRecentSeq = seq;
+  return true;
+}
+export function pushVoiceChatSay(data) {
+  const item = {
+    say: String(data?.say || ''),
+    raw: data?.raw != null ? String(data.raw) : '',
+    kind: String(data?.kind || ''),
+    taskId: data?.taskId != null ? String(data.taskId) : '',
+    ts: data?.ts || new Date().toISOString(),
+  };
+  if (!item.say) return;
+  if (!sayRecentSeqIsNew(data?.sayRecentSeq)) return;
+  for (const fn of [...voiceChatSayReceivers]) fn(item);
+}
+
+// Backfill for whatever pushVoiceChatSay() above missed while this panel was away longer than the general push/poll
+// path's events last (a minute) — called from main.js's wokeUp() every time the app or this card becomes visible
+// again. Harmless to call when nothing was missed: the agent answers with an empty list past the seq it already
+// knows about. A failed fetch (agent unreachable right at wake) is simply retried at the next wake; nothing here
+// needs its own retry loop.
+export async function fetchVoiceChatSayBackfill() {
+  let r;
+  try { r = await api('/voicechat/say/recent?since=' + maxSayRecentSeq); } catch (_) { return; }
+  for (const item of r?.items || []) pushVoiceChatSay(item);
+}
+
 /** Strips markdown and emoji from the AI reply before it is spoken; the screen keeps the original text. */
 export function filterForSpeech(text) {
   return String(text || '')
@@ -160,6 +224,9 @@ W['voice-chat'] = {
     let pendingUtteranceId = 0;
     let ttsPlaybackStart = 0;
     let ttsTimeoutHandle = 0;
+    let voiceChatMode = store.get(VOICE_CHAT_MODE_KEY, 'gemma');
+    if (voiceChatMode !== 'gemma' && voiceChatMode !== 'relay') voiceChatMode = 'gemma';
+    let sayQueue = []; // pushed "voicechat.say" messages waiting to be read, oldest first
 
     const head = h('div', 'w-head', h('span', 's-label', o.title || tp('Voice chat')),
       h('span', 'vc-current', ''));
@@ -171,6 +238,44 @@ W['voice-chat'] = {
     notReady.hidden = hasBridge();
 
     // --- chat view -------------------------------------------------------
+    // Mode toggle: which PC endpoint a turn goes to. Both buttons are styled as clearly pressable (border,
+    // background, a pressed state) because text alone doesn't signal that something is tappable — the chosen
+    // one gets a third, brighter look (.vc-mode-active) so the current mode is obvious without reading the label.
+    const gemmaModeBtn = h('button', 'vc-mode-btn', tp('Talk to Gemma directly'));
+    gemmaModeBtn.type = 'button';
+    const relayModeBtn = h('button', 'vc-mode-btn', tp('Have Claude handle it'));
+    relayModeBtn.type = 'button';
+    const modeBar = h('div', 'vc-mode-bar', gemmaModeBtn, relayModeBtn);
+    const modeNote = h('div', 'vc-mode-note', tp('The computer has not turned this mode on yet.'));
+    modeNote.hidden = true;
+    let modeNoteTimer = 0;
+
+    function relayAllowed() { return cfg.voiceChat?.relayEnabled === true; }
+    function renderModeButtons() {
+      gemmaModeBtn.classList.toggle('vc-mode-active', voiceChatMode === 'gemma');
+      relayModeBtn.classList.toggle('vc-mode-active', voiceChatMode === 'relay');
+      relayModeBtn.classList.toggle('vc-mode-disabled', !relayAllowed());
+    }
+    function setVoiceChatMode(mode) {
+      if (mode === voiceChatMode) return;
+      voiceChatMode = mode;
+      store.set(VOICE_CHAT_MODE_KEY, mode);
+      logEvent('mode_changed', { mode });
+      renderModeButtons();
+    }
+    gemmaModeBtn.addEventListener('click', () => { haptic(); setVoiceChatMode('gemma'); });
+    relayModeBtn.addEventListener('click', () => {
+      haptic();
+      if (!relayAllowed()) {
+        modeNote.hidden = false;
+        if (modeNoteTimer) clearTimeout(modeNoteTimer);
+        modeNoteTimer = setTimeout(() => { modeNote.hidden = true; }, 4000);
+        return;
+      }
+      setVoiceChatMode('relay');
+    });
+    renderModeButtons();
+
     const msgList = h('div', 'vc-msgs');
     const partialRow = h('div', 'vc-partial');
     partialRow.hidden = true;
@@ -180,7 +285,7 @@ W['voice-chat'] = {
     clearBtn.type = 'button';
     const chatBar = h('div', 'vc-bar', mic, clearBtn);
 
-    const chatView = h('div', 'vc-chat-view', msgList, partialRow, chatBar);
+    const chatView = h('div', 'vc-chat-view', modeBar, modeNote, msgList, partialRow, chatBar);
 
     // --- settings view -----------------------------------------------------
     const backBtn = h('button', 'vc-back', tp('Back'));
@@ -359,10 +464,22 @@ W['voice-chat'] = {
         : '';
     }
 
+    const PUSH_KIND_LABEL = { question: tp('Question'), progress: tp('Progress'), done: tp('Done'), error: tp('Error') };
     function renderMessages() {
       msgList.replaceChildren(...messages.map((m) => {
         const bubble = h('div', 'vc-bubble', h('div', 'vc-bubble-who', m.role === 'user' ? tp('You') : tp('AI')),
           h('div', 'vc-bubble-text', m.content));
+        if (m.source === 'push') {
+          const tagLabel = PUSH_KIND_LABEL[m.pushKind] || '';
+          if (tagLabel) bubble.append(h('div', 'vc-bubble-tag' + (m.pushKind === 'error' ? ' vc-bubble-tag-error' : ''), tagLabel));
+          if (m.raw) {
+            const rawBtn = h('button', 'vc-raw-toggle', m.showRaw ? tp('Hide original') : tp('Show original'));
+            rawBtn.type = 'button';
+            rawBtn.addEventListener('click', () => { haptic(); m.showRaw = !m.showRaw; renderMessages(); });
+            bubble.append(rawBtn);
+            if (m.showRaw) bubble.append(h('div', 'vc-bubble-raw', m.raw));
+          }
+        }
         if (m.error) bubble.append(h('div', 'vc-bubble-error', m.error));
         if (m.timings) {
           const ti = m.timings;
@@ -402,7 +519,34 @@ W['voice-chat'] = {
       sttMs = null;
       sttEngineId = null;
       setMicPhase('idle');
+      pumpSayQueue();
     }
+
+    // Reads the next queued "voicechat.say" push, if any, once it is actually this widget's turn: not while
+    // recording or already reading something (micPhase !== 'idle'), and not while the app is backgrounded or this
+    // card is not the one on screen (visible() === false) — called again from update()'s tick and from the end of
+    // every turn, so a wait that was not ready yet is retried without the caller having to know when it ends.
+    function pumpSayQueue() {
+      if (!sayQueue.length) return;
+      if (micPhase !== 'idle') { logEvent('say_wait', { reason: 'busy', micPhase, queued: sayQueue.length }); return; }
+      if (!visible()) { logEvent('say_wait', { reason: idle() ? 'app_paused' : 'page_hidden', queued: sayQueue.length }); return; }
+      const msg = sayQueue.shift();
+      logEvent('say_speak', { taskId: msg.taskId, kind: msg.pushKind, chars: msg.content.length });
+      if (msg.pushKind === 'error') haptic();
+      turnStart = performance.now();
+      speak(msg, msg.content, null);
+    }
+
+    function onSay(item) {
+      if (!alive) return;
+      logEvent('say_received', { taskId: item.taskId, kind: item.kind, chars: item.say.length });
+      const msg = { role: 'assistant', content: item.say, source: 'push', raw: item.raw, pushKind: item.kind, taskId: item.taskId };
+      messages.push(msg);
+      renderMessages();
+      sayQueue.push(msg);
+      pumpSayQueue();
+    }
+    voiceChatSayReceivers.add(onSay);
 
     function speak(answerMsg, text, sttEngine) {
       const chatMs = answerMsg.timings?.chatMs ?? null;
@@ -473,9 +617,12 @@ W['voice-chat'] = {
 
       setMicPhase('thinking');
       const requestId = ++chatRequestCounter;
+      const mode = voiceChatMode;
+      const path = voiceModePath(mode);
       const chatStart = performance.now();
       const body = JSON.stringify({ text, history, sttEngine: sttEngine || '', ttsEngine: engines.selected?.tts || '' });
-      logEvent('chat_sent', { requestId, chars: text.length, historyTurns: history.length, sttEngine: sttEngine || '' });
+      logEvent('chat_sent', { requestId, chars: text.length, historyTurns: history.length, sttEngine: sttEngine || '', mode });
+      if (mode === 'relay') logEvent('relay_sent', { requestId, chars: text.length });
       function noteConnection(reached) {
         if (!reached && !voiceChatWasOffline) { voiceChatWasOffline = true; logEvent('connection_lost', { requestId }); }
         else if (reached && voiceChatWasOffline) { voiceChatWasOffline = false; logEvent('connection_restored', { requestId }); }
@@ -505,7 +652,7 @@ W['voice-chat'] = {
           endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText });
         } else if (r.status < 200 || r.status >= 300) {
           noteConnection(true);
-          const errorText = parsed?.error || tp('The computer reported an error.');
+          const errorText = relayErrorText(parsed?.error) || parsed?.error || tp('The computer reported an error.');
           logEvent('chat_result', { requestId, ok: false, status: r.status, error: errorText, reply: '', chatMs });
           const answerMsg = { role: 'assistant', content: '', error: errorText };
           messages.push(answerMsg);
@@ -521,7 +668,7 @@ W['voice-chat'] = {
           endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText });
         } else {
           noteConnection(true);
-          logEvent('chat_result', { requestId, ok: true, status: r.status, error: '', reply: parsed.reply.trim(), chatMs, model: parsed.model || '' });
+          logEvent('chat_result', { requestId, ok: true, status: r.status, error: '', reply: parsed.reply.trim(), chatMs, model: parsed.model || '', taskId: parsed.taskId || '' });
           const answerMsg = { role: 'assistant', content: parsed.reply.trim() };
           messages.push(answerMsg);
           answerMsg.timings = { chatMs };
@@ -529,7 +676,7 @@ W['voice-chat'] = {
           speak(answerMsg, answerMsg.content, sttEngine);
         }
       });
-      const accepted = native('postVoiceChat', requestId, body, CHAT_TIMEOUT_MS);
+      const accepted = native('postVoiceChat', requestId, path, body, CHAT_TIMEOUT_MS);
       if (accepted !== true) {
         voiceChatHandlers.delete(requestId);
         noteConnection(false);
@@ -724,6 +871,7 @@ W['voice-chat'] = {
     return {
       update() {
         notReady.hidden = hasBridge();
+        renderModeButtons();
         if (!visible()) {
           const reason = idle() ? 'app_paused' : 'page_hidden';
           if (sttSession) {
@@ -738,10 +886,15 @@ W['voice-chat'] = {
           }
           if (micPhase !== 'idle') { setMicPhase('idle'); turnStart = 0; sttMs = null; sttEngineId = null; }
           if (testRunning) { testStopRequested = true; if (testSession) { native('voiceSttCancel', testSession); voiceSttHandlers.delete(testSession); testSession = 0; } }
+        } else {
+          // Came back (app resumed / this card shown again) or just sitting idle: a queued "voicechat.say" that
+          // was waiting for exactly this can now be read.
+          pumpSayQueue();
         }
       },
       destroy() {
         alive = false;
+        voiceChatSayReceivers.delete(onSay);
         if (sttSession) { native('voiceSttCancel', sttSession); voiceSttHandlers.delete(sttSession); sttSession = 0; }
         if (pendingUtteranceId) { native('voiceSpeakStop'); voiceTtsHandlers.delete(pendingUtteranceId); pendingUtteranceId = 0; }
         if (ttsTimeoutHandle) { clearTimeout(ttsTimeoutHandle); ttsTimeoutHandle = 0; }

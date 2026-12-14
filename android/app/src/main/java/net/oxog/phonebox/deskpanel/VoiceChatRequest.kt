@@ -4,18 +4,22 @@ import org.json.JSONObject
 
 /**
  * Validates and reports results for `postVoiceChat`, modeled on [HaVoiceRequest]/`postHaVoice`
- * (`MainActivity.kt:1637-1710`). The path is fixed to `/api/voicechat` (team lead's spec; the phone never
- * sends the path itself — see `voice-chat.js`'s `native('postVoiceChat', requestId, body, timeout)`).
+ * (`MainActivity.kt:1637-1710`). The path is one of [ALLOWED_PATHS] — the "Talk to Gemma directly" mode's own
+ * `/api/voicechat` or the "Have Claude handle it" mode's `/api/voicechat/relay` — chosen by `voice-chat.js` and
+ * checked again here so the bridge can never be made to call an arbitrary agent path.
  */
 object VoiceChatRequest {
     const val PATH = "/api/voicechat"
+    const val RELAY_PATH = "/api/voicechat/relay"
+    val ALLOWED_PATHS = setOf(PATH, RELAY_PATH)
     const val MAX_REQUEST_ID = 1_000_000_000
 
     /** History (up to 8 turns) can make the body noticeably longer than ha-voice's single-shot 4096. */
     const val MAX_BODY_LENGTH = 16_384
 
-    fun accepted(requestId: Int, body: String, timeout: Int): Boolean =
+    fun accepted(requestId: Int, path: String, body: String, timeout: Int): Boolean =
         requestId in 1..MAX_REQUEST_ID &&
+            path in ALLOWED_PATHS &&
             body.isNotEmpty() && body.length <= MAX_BODY_LENGTH &&
             timeout in 4000..40000
 
