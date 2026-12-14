@@ -1,4 +1,4 @@
-import { h, haptic, tp, tpv } from '../main.js';
+import { h, haptic, idle, tp, tpv } from '../main.js';
 import { W } from '../registry.js';
 
 // Tap-and-hold voice conversation: records on the phone, sends the transcript to the PC agent's
@@ -137,7 +137,11 @@ function formatSeconds(ms) {
 }
 
 W['voice-chat'] = {
-  needs: [],
+  // 'tick' (every second, see main.js's tick()) is what calls update() below, which is how a reply being read aloud
+  // or a recording in progress gets cut off and the button put back once this card is swiped away or the app is
+  // backgrounded; `always` keeps that running even while this card isn't the one on screen, same as an alarm widget.
+  needs: ['tick'],
+  always: true,
   create(box, { o }) {
     let alive = true;
     let view = 'chat';
@@ -154,6 +158,8 @@ W['voice-chat'] = {
     let sttEngineId = null;
     let chatCtl = null;
     let pendingUtteranceId = 0;
+    let ttsPlaybackStart = 0;
+    let ttsTimeoutHandle = 0;
 
     const head = h('div', 'w-head', h('span', 's-label', o.title || tp('Voice chat')),
       h('span', 'vc-current', ''));
@@ -321,7 +327,7 @@ W['voice-chat'] = {
 
     box.append(head, notReady, chatView, settingsView);
 
-    const visible = () => alive && !box.closest('.stack-item:not(.active)');
+    const visible = () => alive && !idle() && !box.closest('.stack-item:not(.active)');
 
     function micLabel() {
       switch (micPhase) {
@@ -410,13 +416,32 @@ W['voice-chat'] = {
       setMicPhase('speaking');
       const clean = filterForSpeech(text);
       const playbackStart = performance.now();
+      ttsPlaybackStart = playbackStart;
       logEvent('tts_start', { utteranceId, ttsEngine: engines.selected?.tts || '', chars: (clean || text).length });
+      // The phone's TTS engine (AndroidTtsEngine.speak) reports no end at all if it never gets to finish — this is
+      // the self-cleanup floor for that case, sized to the text (roughly how long reading it aloud can take) with a
+      // generous margin, not to how fast any one engine actually speaks.
+      const timeoutMs = Math.min(90_000, Math.max(10_000, (clean || text).length * 350));
+      ttsTimeoutHandle = setTimeout(() => {
+        if (pendingUtteranceId !== utteranceId) return;
+        const playbackMs = Math.round(performance.now() - playbackStart);
+        logEvent('tts_timeout', { utteranceId, playbackMs });
+        native('voiceSpeakStop');
+        voiceTtsHandlers.delete(utteranceId);
+        pendingUtteranceId = 0;
+        ttsTimeoutHandle = 0;
+        setMicPhase('idle');
+        turnStart = 0;
+        sttMs = null;
+        sttEngineId = null;
+      }, timeoutMs);
       voiceTtsHandlers.set(utteranceId, (r) => {
         if (!alive) return;
         if (r.msToFirstSound != null) ttsFirstSoundMs = Number(r.msToFirstSound) || 0;
         if (r.kind === 'done' || r.kind === 'error') {
           voiceTtsHandlers.delete(utteranceId);
           if (pendingUtteranceId === utteranceId) pendingUtteranceId = 0;
+          if (ttsTimeoutHandle) { clearTimeout(ttsTimeoutHandle); ttsTimeoutHandle = 0; }
           const playbackMs = Math.round(performance.now() - playbackStart);
           if (r.kind === 'error') {
             logEvent('tts_error', { utteranceId, ttsEngine: r.engineId || engines.selected?.tts || '', error: r.error || '', playbackMs });
@@ -430,6 +455,7 @@ W['voice-chat'] = {
       if (started !== true) {
         voiceTtsHandlers.delete(utteranceId);
         pendingUtteranceId = 0;
+        if (ttsTimeoutHandle) { clearTimeout(ttsTimeoutHandle); ttsTimeoutHandle = 0; }
         logEvent('tts_error', { utteranceId, ttsEngine: engines.selected?.tts || '', error: 'voiceSpeak bridge call failed', playbackMs: 0 });
         endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs });
       }
@@ -699,9 +725,18 @@ W['voice-chat'] = {
       update() {
         notReady.hidden = hasBridge();
         if (!visible()) {
-          if (sttSession) { native('voiceSttCancel', sttSession); voiceSttHandlers.delete(sttSession); sttSession = 0; micDown = false; }
-          if (pendingUtteranceId) { native('voiceSpeakStop'); voiceTtsHandlers.delete(pendingUtteranceId); pendingUtteranceId = 0; }
-          if (micPhase !== 'idle') setMicPhase('idle');
+          const reason = idle() ? 'app_paused' : 'page_hidden';
+          if (sttSession) {
+            logEvent('stt_cancelled', { reason });
+            native('voiceSttCancel', sttSession); voiceSttHandlers.delete(sttSession); sttSession = 0; micDown = false;
+          }
+          if (pendingUtteranceId) {
+            const playbackMs = ttsPlaybackStart ? Math.round(performance.now() - ttsPlaybackStart) : 0;
+            logEvent('tts_stopped', { utteranceId: pendingUtteranceId, reason, playbackMs });
+            if (ttsTimeoutHandle) { clearTimeout(ttsTimeoutHandle); ttsTimeoutHandle = 0; }
+            native('voiceSpeakStop'); voiceTtsHandlers.delete(pendingUtteranceId); pendingUtteranceId = 0;
+          }
+          if (micPhase !== 'idle') { setMicPhase('idle'); turnStart = 0; sttMs = null; sttEngineId = null; }
           if (testRunning) { testStopRequested = true; if (testSession) { native('voiceSttCancel', testSession); voiceSttHandlers.delete(testSession); testSession = 0; } }
         }
       },
@@ -709,6 +744,7 @@ W['voice-chat'] = {
         alive = false;
         if (sttSession) { native('voiceSttCancel', sttSession); voiceSttHandlers.delete(sttSession); sttSession = 0; }
         if (pendingUtteranceId) { native('voiceSpeakStop'); voiceTtsHandlers.delete(pendingUtteranceId); pendingUtteranceId = 0; }
+        if (ttsTimeoutHandle) { clearTimeout(ttsTimeoutHandle); ttsTimeoutHandle = 0; }
         if (testRunning) { testStopRequested = true; if (testSession) { native('voiceSttCancel', testSession); voiceSttHandlers.delete(testSession); testSession = 0; } }
       },
     };
