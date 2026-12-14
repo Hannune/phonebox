@@ -345,12 +345,14 @@ body.controls-top .battery-reminder { top: 84px; }
 .ov-name b { color: var(--muted); font-weight: 600; }
 
 #offline {
-  position: fixed; top: 8px; right: var(--pad-r); z-index: 6; display: none;
+  /* top:8px alone sits mostly behind the real status bar when it's shown (same cause as #dots, style.css:164-173's
+     comment): the pill needs the same --android-system-bars-top clearance .page's own padding already gets. */
+  position: fixed; top: max(8px, var(--android-system-bars-top, 0px)); right: var(--pad-r); z-index: 6; display: none;
   font-size: 11.5px; padding: 3px 10px; border-radius: 99px; background: rgba(239, 68, 68, .18); color: #fca5a5;
 }
 body.offline #offline { display: flex; align-items: center; gap: 5px; }
 /* Wake-on-LAN: under the offline pill, only while the PC is unreachable (main.js shows it when the app can wake it) */
-#wake { position: fixed; top: 38px; right: var(--pad-r); z-index: 6; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 280px; }
+#wake { position: fixed; top: calc(max(8px, var(--android-system-bars-top, 0px)) + 30px); right: var(--pad-r); z-index: 6; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 280px; }
 body.night #wake { z-index: 31; }
 /* on the night screen (and AOD) the button stays usable but wears the night colours, and drifts with the night clock
    when pixel shift is on: a bright pill in one place all night would mark an OLED screen (#1275) */
@@ -3015,7 +3017,7 @@ body.e-ink :is(.w-onair.on .oa-sign, .dc-mic.on) {
 /* only .pfl-list scrolls (flex: 1, overflow-y: auto below): the title, toggles and Add folder keep flex: none so
    they never shrink, and the box itself does not scroll as a whole (it used to, so a tall folder list could carry
    the title and Add folder out of view together with it). */
-.w-phone-files { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; touch-action: pan-y; }
+.w-phone-files { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; touch-action: pan-x pan-y; }
 .pfl-toggle { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; flex: none; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .05); font-size: 12.5px; line-height: 1.3; cursor: pointer; }
 .pfl-toggle:active { background: rgba(255, 255, 255, .11); }
 .pfl-toggle input { flex: none; width: 20px; height: 20px; accent-color: var(--ok); }
@@ -3031,7 +3033,7 @@ body.e-ink :is(.w-onair.on .oa-sign, .dc-mic.on) {
 /* voice-chat widget: a full-screen tap-and-hold conversation (chat view) with a model-picker screen
    (settings view) behind a button, not a page/back-stack concept. The bottom bar keeps clear of the
    Android system bars the same way the rest of the panel does (--android-system-bars-bottom). */
-.w-voice-chat { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; touch-action: pan-y; }
+.w-voice-chat { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; touch-action: pan-x pan-y; }
 .w-voice-chat .w-head { display: flex; align-items: center; gap: 8px; flex: none; }
 .vc-current { flex: 1; min-width: 0; font-size: 11px; color: var(--muted); word-break: break-word; overflow-wrap: anywhere; }
 .vc-settings-btn, .vc-back { flex: none; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .08); font-size: 13px; font-weight: 600; white-space: nowrap; }
@@ -3056,7 +3058,7 @@ body.e-ink :is(.w-onair.on .oa-sign, .dc-mic.on) {
   display: flex; align-items: center; gap: 10px; flex: none;
   padding-bottom: max(0px, var(--android-system-bars-bottom, 0px));
 }
-.vc-mic { flex: 1; min-height: 52px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, .08); color: var(--text); font-size: 14px; font-weight: 600; padding: 0 16px; white-space: normal; word-break: break-word; }
+.vc-mic { flex: 1; min-height: 52px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, .08); color: var(--text); font-size: 14px; font-weight: 600; padding: 0 16px; white-space: normal; word-break: break-word; touch-action: none; }
 .vc-mic:active, .vc-mic-active { background: rgba(239, 68, 68, .28); border-color: rgba(239, 68, 68, .55); }
 .vc-mic-busy { background: rgba(76, 141, 255, .22); border-color: rgba(76, 141, 255, .45); }
 .vc-clear { flex: none; min-height: 52px; min-width: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, .08); font-size: 13px; font-weight: 600; white-space: nowrap; }
