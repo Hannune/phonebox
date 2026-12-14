@@ -1082,9 +1082,44 @@ app.MapPost("/api/voicechat", async (VoiceChatRequestBody? body, VoiceChat chat,
         .Select(t => new VoiceChatTurn(t.Role!, t.Text!))
         .ToList();
     var result = await chat.AskAsync(body?.Text, history, ct);
+    VoiceChatLog.AppendServerLine(new
+    {
+        at = VoiceChatLog.NowKst().ToString("O"),
+        text = body?.Text ?? "",
+        historyTurns = result.HistoryTurnsUsed,
+        model = result.Model ?? "",
+        reply = result.Reply ?? "",
+        elapsedMs = result.ElapsedMs,
+        outcome = result.Outcome,
+        upstreamStatus = result.UpstreamStatus,
+        error = result.Error ?? "",
+        sttEngine = body?.SttEngine ?? "",
+        ttsEngine = body?.TtsEngine ?? "",
+    });
     return result.Error is null
         ? Results.Ok(new { ok = true, reply = result.Reply, model = result.Model, elapsedMs = result.ElapsedMs })
         : Results.Json(new { error = result.Error }, statusCode: result.Status);
+});
+
+// The phone's own voice-chat log (VoiceLog.kt), uploaded in batches once it has something to send; the phone's
+// existing device auth (the same one /api/voicechat uses) is all that is required, so nothing new to set up. A
+// public install that never sets PHONEBOX_VOICECHAT_LOG_DIR gets a plain 404 here and the phone keeps the lines
+// unsent (and, past its own size cap, drops its oldest ones regardless — see VoiceLog.kt).
+app.MapPost("/api/voicechat/phonelog", async (HttpRequest req, CancellationToken ct) =>
+{
+    if (!VoiceChatLog.Enabled) return Results.NotFound(new { error = "disabled" });
+    JsonDocument doc;
+    try { doc = await JsonDocument.ParseAsync(req.Body, cancellationToken: ct); }
+    catch (JsonException) { return Results.BadRequest(new { error = "bad json" }); }
+    using (doc)
+    {
+        if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("lines", out var lines)
+            || lines.ValueKind != JsonValueKind.Array)
+            return Results.BadRequest(new { error = "bad body" });
+        if (lines.GetArrayLength() > 500) return Results.Json(new { error = "too many lines" }, statusCode: 413);
+        VoiceChatLog.AppendPhoneLines(lines.EnumerateArray());
+        return Results.Ok(new { ok = true, received = lines.GetArrayLength() });
+    }
 });
 
 // App console (widget): the focused app's profile (labels only) and its keys, by profile id and slot.
@@ -1975,8 +2010,10 @@ internal sealed record HomeAssistantVoiceRequest(string? Text);
 internal sealed record VoiceChatRequestTurn(string? Role, string? Text);
 
 /// <summary>Body of POST /api/voicechat: the phone's newly recognized text and, optionally, its own record of the
-/// conversation so far (oldest first).</summary>
-internal sealed record VoiceChatRequestBody(string? Text, List<VoiceChatRequestTurn>? History);
+/// conversation so far (oldest first). SttEngine/TtsEngine are the engine ids the phone picked for this turn (for
+/// the voice chat log, VoiceChatLog.cs; the relay itself never reads them), sent since 0.12.5 — an older app sends
+/// neither and both log as empty.</summary>
+internal sealed record VoiceChatRequestBody(string? Text, List<VoiceChatRequestTurn>? History, string? SttEngine = null, string? TtsEngine = null);
 
 public partial class Program
 {

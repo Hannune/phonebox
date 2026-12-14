@@ -7,8 +7,13 @@ namespace PhoneBox.Agent;
 public sealed record VoiceChatTurn(string Role, string Text);
 
 /// <summary>What the voice chat relay answers with. Error is a human-readable Korean sentence with no address or
-/// secret in it; the caller maps Status to the HTTP status.</summary>
-public sealed record VoiceChatResult(int Status, string? Error = null, string? Reply = null, string? Model = null, long? ElapsedMs = null);
+/// secret in it; the caller maps Status to the HTTP status. <paramref name="Outcome"/> is one of "ok", "rejected"
+/// (never reached the LLM server: bad input or not configured), "timeout", "connection_failed", "upstream_status"
+/// or "bad_answer" — for the agent's own voice chat log (see VoiceChatLog.cs), never sent to the phone.
+/// <paramref name="UpstreamStatus"/> is set only for "upstream_status". <paramref name="HistoryTurnsUsed"/> is how
+/// many of the phone's history turns were actually sent, after this call's history-length setting trimmed them.</summary>
+public sealed record VoiceChatResult(int Status, string? Error = null, string? Reply = null, string? Model = null,
+    long? ElapsedMs = null, string Outcome = "rejected", int? UpstreamStatus = null, int HistoryTurnsUsed = 0);
 
 /// <summary>
 /// Relays the phone's recognized speech text to a local, OpenAI-compatible LLM server (for example llama.cpp or
@@ -40,12 +45,12 @@ public sealed class VoiceChat(ConfigStore config, ILogger<VoiceChat> log)
     {
         var cfg = config.Get().VoiceChat;
         var spoken = (text ?? "").Trim();
-        if (spoken.Length == 0) return new(400, "할 말이 없습니다.");
-        if (spoken.Length > MaxTextChars) return new(413, "말이 너무 깁니다.");
+        if (spoken.Length == 0) return new(400, "할 말이 없습니다.", Model: cfg.Model);
+        if (spoken.Length > MaxTextChars) return new(413, "말이 너무 깁니다.", Model: cfg.Model);
 
-        if (!cfg.Enabled) return new(403, NotConfigured);
+        if (!cfg.Enabled) return new(403, NotConfigured, Model: cfg.Model);
         if (!Uri.TryCreate(cfg.BaseUrl.Trim(), UriKind.Absolute, out var baseUri) || baseUri.Scheme is not ("http" or "https"))
-            return new(400, NotConfigured);
+            return new(400, NotConfigured, Model: cfg.Model);
 
         var turns = (history ?? [])
             .Where(t => t.Role is "user" or "assistant" && !string.IsNullOrWhiteSpace(t.Text))
@@ -82,20 +87,24 @@ public sealed class VoiceChat(ConfigStore config, ILogger<VoiceChat> log)
             {
                 log.LogInformation("voice chat: sent {Chars} chars with {History} history turns, upstream status {Status}, {Ms} ms",
                     spoken.Length, turns.Count, (int)res.StatusCode, sw.ElapsedMilliseconds);
-                return new(502, CouldNotReach, ElapsedMs: sw.ElapsedMilliseconds);
+                return new(502, CouldNotReach, Model: cfg.Model, ElapsedMs: sw.ElapsedMilliseconds,
+                    Outcome: "upstream_status", UpstreamStatus: (int)res.StatusCode, HistoryTurnsUsed: turns.Count);
             }
 
-            if (res.Content.Headers.ContentLength is > MaxResponseBytes) return new(502, BadAnswer, ElapsedMs: sw.ElapsedMilliseconds);
+            if (res.Content.Headers.ContentLength is > MaxResponseBytes)
+                return new(502, BadAnswer, Model: cfg.Model, ElapsedMs: sw.ElapsedMilliseconds, Outcome: "bad_answer", HistoryTurnsUsed: turns.Count);
             var body = await ReadBoundedAsync(res.Content, timeout.Token);
-            if (body is null) return new(502, BadAnswer, ElapsedMs: sw.ElapsedMilliseconds);
+            if (body is null)
+                return new(502, BadAnswer, Model: cfg.Model, ElapsedMs: sw.ElapsedMilliseconds, Outcome: "bad_answer", HistoryTurnsUsed: turns.Count);
 
             using var doc = JsonDocument.Parse(body);
             var reply = ExtractReply(doc.RootElement);
-            if (reply is null) return new(502, BadAnswer, ElapsedMs: sw.ElapsedMilliseconds);
+            if (reply is null)
+                return new(502, BadAnswer, Model: cfg.Model, ElapsedMs: sw.ElapsedMilliseconds, Outcome: "bad_answer", HistoryTurnsUsed: turns.Count);
 
             log.LogInformation("voice chat: sent {Chars} chars with {History} history turns, upstream status 200, {Ms} ms, model {Model}",
                 spoken.Length, turns.Count, sw.ElapsedMilliseconds, cfg.Model);
-            return new(200, Reply: reply, Model: cfg.Model, ElapsedMs: sw.ElapsedMilliseconds);
+            return new(200, Reply: reply, Model: cfg.Model, ElapsedMs: sw.ElapsedMilliseconds, Outcome: "ok", HistoryTurnsUsed: turns.Count);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -105,17 +114,17 @@ public sealed class VoiceChat(ConfigStore config, ILogger<VoiceChat> log)
         {
             log.LogInformation("voice chat: sent {Chars} chars with {History} history turns, timed out, {Ms} ms",
                 spoken.Length, turns.Count, sw.ElapsedMilliseconds);
-            return new(504, CouldNotReach, ElapsedMs: sw.ElapsedMilliseconds);
+            return new(504, CouldNotReach, Model: cfg.Model, ElapsedMs: sw.ElapsedMilliseconds, Outcome: "timeout", HistoryTurnsUsed: turns.Count);
         }
         catch (JsonException)
         {
-            return new(502, BadAnswer, ElapsedMs: sw.ElapsedMilliseconds);
+            return new(502, BadAnswer, Model: cfg.Model, ElapsedMs: sw.ElapsedMilliseconds, Outcome: "bad_answer", HistoryTurnsUsed: turns.Count);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
             log.LogInformation("voice chat: sent {Chars} chars with {History} history turns, connection failed, {Ms} ms",
                 spoken.Length, turns.Count, sw.ElapsedMilliseconds);
-            return new(502, CouldNotReach, ElapsedMs: sw.ElapsedMilliseconds);
+            return new(502, CouldNotReach, Model: cfg.Model, ElapsedMs: sw.ElapsedMilliseconds, Outcome: "connection_failed", HistoryTurnsUsed: turns.Count);
         }
     }
 

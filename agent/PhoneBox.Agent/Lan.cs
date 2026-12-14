@@ -208,6 +208,9 @@ public static class Lan
         // Voice chat relay: a paired-phone action the same way. The phone's recognized text is forwarded to the
         // local LLM server configured in Settings; only its reply text comes back.
         || path == "/api/voicechat"
+        // Voice chat's own on-phone log (VoiceLog.kt), uploaded in batches; a no-op unless PHONEBOX_VOICECHAT_LOG_DIR
+        // is set (see VoiceChatLog.cs), same as /api/voicechat itself above it.
+        || path == "/api/voicechat/phonelog"
         // the Synced lyrics widget: the playing track's lyrics (LRCLIB is asked only for a widget with its lookup on)
         || path == "/api/lyrics" || path == "/api/wallpaper" || path == "/api/font" || path == "/api/llamaswap"
         // the Pet widget's characters: a character's frame list and its PNG frames (read-only, <config dir>/pets); the

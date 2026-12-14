@@ -38,6 +38,45 @@ let sttSessionCounter = 0;
 let chatRequestCounter = 0;
 let ttsUtteranceCounter = 0;
 
+// --- on-phone event log (VoiceLog.kt via the voiceLogAppend bridge method) -------------------
+// One JSON object per call, each with its own "type"; VoiceLog.kt adds "seq" and "receivedAt" and queues it for
+// upload to the agent (see PHONEBOX_VOICECHAT_LOG_DIR in PRIVACY.md). logTurn()/logTestTurn() below write the
+// existing per-turn summary line (type "turn"/"test_turn", unchanged shape); logEvent() is every other moment this
+// widget's code knows something happened, for diagnosing a problem without a microphone to reproduce it with.
+function logEvent(type, fields) {
+  native('voiceLogAppend', JSON.stringify({ type, at: new Date().toISOString(), ...fields }));
+}
+
+// window.onerror/onunhandledrejection are installed once per page load (module scope, not per widget instance):
+// a crash anywhere in the panel's screen code is worth the same record, and this module loads once. Each handler
+// calls through to logEvent only if the bridge is up; before pairing (no window.__phoneboxKey yet) there is nowhere
+// to send it, and the error is left to the WebView's own console as before this change.
+if (!window.__phoneboxVoiceLogErrorsInstalled) {
+  window.__phoneboxVoiceLogErrorsInstalled = true;
+  window.addEventListener('error', (e) => {
+    if (!hasBridge()) return;
+    logEvent('js_error', {
+      message: String(e?.message || ''),
+      source: String(e?.filename || ''),
+      line: Number(e?.lineno) || 0,
+      col: Number(e?.colno) || 0,
+      stack: String(e?.error?.stack || ''),
+    });
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    if (!hasBridge()) return;
+    const reason = e?.reason;
+    logEvent('js_unhandled_rejection', {
+      message: reason instanceof Error ? reason.message : String(reason ?? ''),
+      stack: reason instanceof Error ? String(reason.stack || '') : '',
+    });
+  });
+}
+
+// Set on the first time a chat request can't reach the computer, cleared on the next one that does, so only the
+// actual lost/restored edges are logged (not every single failed turn while offline).
+let voiceChatWasOffline = false;
+
 const voiceSttHandlers = new Map();
 window.onVoiceStt = (r) => {
   const cb = voiceSttHandlers.get(Number(r?.sessionId) || 0);
@@ -370,12 +409,20 @@ W['voice-chat'] = {
       let ttsFirstSoundMs = null;
       setMicPhase('speaking');
       const clean = filterForSpeech(text);
+      const playbackStart = performance.now();
+      logEvent('tts_start', { utteranceId, ttsEngine: engines.selected?.tts || '', chars: (clean || text).length });
       voiceTtsHandlers.set(utteranceId, (r) => {
         if (!alive) return;
         if (r.msToFirstSound != null) ttsFirstSoundMs = Number(r.msToFirstSound) || 0;
         if (r.kind === 'done' || r.kind === 'error') {
           voiceTtsHandlers.delete(utteranceId);
           if (pendingUtteranceId === utteranceId) pendingUtteranceId = 0;
+          const playbackMs = Math.round(performance.now() - playbackStart);
+          if (r.kind === 'error') {
+            logEvent('tts_error', { utteranceId, ttsEngine: r.engineId || engines.selected?.tts || '', error: r.error || '', playbackMs });
+          } else {
+            logEvent('tts_end', { utteranceId, ttsEngine: r.engineId || engines.selected?.tts || '', ttsFirstSoundMs, playbackMs });
+          }
           endTurn(answerMsg, { sttEngine, ttsEngine: r.engineId || engines.selected?.tts, ttsFirstSoundMs, chatMs, error: r.kind === 'error' ? (r.error || '') : '' });
         }
       });
@@ -383,6 +430,7 @@ W['voice-chat'] = {
       if (started !== true) {
         voiceTtsHandlers.delete(utteranceId);
         pendingUtteranceId = 0;
+        logEvent('tts_error', { utteranceId, ttsEngine: engines.selected?.tts || '', error: 'voiceSpeak bridge call failed', playbackMs: 0 });
         endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs });
       }
     }
@@ -400,31 +448,54 @@ W['voice-chat'] = {
       setMicPhase('thinking');
       const requestId = ++chatRequestCounter;
       const chatStart = performance.now();
-      const body = JSON.stringify({ text, history });
+      const body = JSON.stringify({ text, history, sttEngine: sttEngine || '', ttsEngine: engines.selected?.tts || '' });
+      logEvent('chat_sent', { requestId, chars: text.length, historyTurns: history.length, sttEngine: sttEngine || '' });
+      function noteConnection(reached) {
+        if (!reached && !voiceChatWasOffline) { voiceChatWasOffline = true; logEvent('connection_lost', { requestId }); }
+        else if (reached && voiceChatWasOffline) { voiceChatWasOffline = false; logEvent('connection_restored', { requestId }); }
+      }
       voiceChatHandlers.set(requestId, (r) => {
         if (!alive) return;
         let parsed = null;
         try { parsed = JSON.parse(r.body || ''); } catch (_) {}
         const chatMs = Number.isFinite(Number(parsed?.elapsedMs)) ? Number(parsed.elapsedMs) : null;
         if (!r.status) {
+          noteConnection(false);
           const errorText = tp('Could not reach the computer.');
+          logEvent('chat_result', { requestId, ok: false, status: 0, error: errorText, reply: '', chatMs: r.ms || 0 });
+          const answerMsg = { role: 'assistant', content: '', error: errorText };
+          messages.push(answerMsg);
+          renderMessages();
+          endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText });
+        } else if (r.status === 503 && parsed?.error === 'offline') {
+          // AgentLink.request() on the phone side made up this reply itself (no USB, no Wi-Fi route answered);
+          // the agent process was never actually reached, unlike every other non-2xx status below.
+          noteConnection(false);
+          const errorText = tp('Could not reach the computer.');
+          logEvent('chat_result', { requestId, ok: false, status: r.status, error: errorText, reply: '', chatMs });
           const answerMsg = { role: 'assistant', content: '', error: errorText };
           messages.push(answerMsg);
           renderMessages();
           endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText });
         } else if (r.status < 200 || r.status >= 300) {
+          noteConnection(true);
           const errorText = parsed?.error || tp('The computer reported an error.');
+          logEvent('chat_result', { requestId, ok: false, status: r.status, error: errorText, reply: '', chatMs });
           const answerMsg = { role: 'assistant', content: '', error: errorText };
           messages.push(answerMsg);
           renderMessages();
           endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText });
         } else if (typeof parsed?.reply !== 'string' || !parsed.reply.trim()) {
+          noteConnection(true);
           const errorText = tp('Could not understand the computer\'s reply.');
+          logEvent('chat_result', { requestId, ok: false, status: r.status, error: errorText, reply: '', chatMs });
           const answerMsg = { role: 'assistant', content: '', error: errorText };
           messages.push(answerMsg);
           renderMessages();
           endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText });
         } else {
+          noteConnection(true);
+          logEvent('chat_result', { requestId, ok: true, status: r.status, error: '', reply: parsed.reply.trim(), chatMs, model: parsed.model || '' });
           const answerMsg = { role: 'assistant', content: parsed.reply.trim() };
           messages.push(answerMsg);
           answerMsg.timings = { chatMs };
@@ -435,7 +506,9 @@ W['voice-chat'] = {
       const accepted = native('postVoiceChat', requestId, body, CHAT_TIMEOUT_MS);
       if (accepted !== true) {
         voiceChatHandlers.delete(requestId);
+        noteConnection(false);
         const errorText = tp('Could not reach the computer.');
+        logEvent('chat_result', { requestId, ok: false, status: 0, error: errorText, reply: '', chatMs: 0 });
         const answerMsg = { role: 'assistant', content: '', error: errorText };
         messages.push(answerMsg);
         renderMessages();
@@ -461,17 +534,20 @@ W['voice-chat'] = {
         const text = String(r.text || '').trim();
         sttMs = Number(r.ms) || null;
         sttEngineId = r.engineId || engines.selected?.stt || null;
+        logEvent('stt_result', { sttEngine: sttEngineId || '', sttMs: sttMs || 0, text });
         if (!text) { setMicPhase('idle'); turnStart = 0; return; }
         sendToAgent(text, sttEngineId);
       } else if (kind === 'error') {
         voiceSttHandlers.delete(sttSession);
         sttSession = 0;
         partialRow.hidden = true;
+        logEvent('stt_error', { sttEngine: engines.selected?.stt || '', error: r.error || '' });
         setMicPhase('idle');
         turnStart = 0;
       }
     }
 
+    let recordStart = 0;
     mic.addEventListener('pointerdown', (e) => {
       haptic();
       e.preventDefault();
@@ -479,15 +555,18 @@ W['voice-chat'] = {
       micDown = true;
       const sessionId = ++sttSessionCounter;
       turnStart = performance.now();
+      recordStart = turnStart;
       const started = native('voiceSttStart', sessionId);
       if (started !== true) { micDown = false; turnStart = 0; return; }
       sttSession = sessionId;
       voiceSttHandlers.set(sessionId, onSttEvent);
       setMicPhase('listening');
+      logEvent('record_start', { sttEngine: engines.selected?.stt || '' });
     });
     function releaseMic() {
       if (!micDown) return;
       micDown = false;
+      logEvent('record_end', { recordMs: recordStart ? Math.round(performance.now() - recordStart) : 0 });
       if (sttSession) {
         setMicPhase('transcribing');
         native('voiceSttStop', sttSession);
@@ -552,6 +631,7 @@ W['voice-chat'] = {
           dlBtn.addEventListener('click', () => {
             haptic();
             downloadState.set(key, { state: 'downloading', receivedBytes: 0, totalBytes: entry.bytes });
+            logEvent('model_load_start', { kind, id: entry.id, bytes: entry.bytes });
             native('voiceDownload', kind, entry.id);
             renderSettings();
           });
@@ -592,6 +672,8 @@ W['voice-chat'] = {
         downloadState.set(key, { state: 'downloading', receivedBytes: Number(r.receivedBytes) || 0, totalBytes: Number(r.totalBytes) || 0 });
         renderSettings();
       } else {
+        if (r.state === 'error') logEvent('model_load_error', { kind: r.kind, id: r.id, error: r.error || '' });
+        else if (r.state === 'done') logEvent('model_load_end', { kind: r.kind, id: r.id });
         downloadState.delete(key);
         refreshEngines();
       }

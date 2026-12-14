@@ -98,6 +98,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private val haVoiceTts by haVoiceTtsLazy
     private lateinit var link: AgentLink
+    private lateinit var voiceLogUploader: VoiceLogUploader
     private lateinit var stream: AgentStream
     private val haVoiceRequestGate = Any()
     private val haVoiceRequests = mutableMapOf<Int, Future<*>>()
@@ -594,6 +595,8 @@ class MainActivity : Activity(), SensorEventListener {
         lastDensityDpi = resources.configuration.densityDpi
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         link = AgentLink(this)
+        voiceLogUploader = VoiceLogUploader(this, link)
+        voiceLogUploader.start()
         // once per process, not per activity, on a thread of its own: this activity's executor may be shut down before it runs
         if (lastRunLogged.compareAndSet(false, true)) Thread({ logLastRun() }, "fd-last-run").apply { isDaemon = true }.start()
         fdChecks.scheduleWithFixedDelay({ checkFds() }, 1, 1, TimeUnit.MINUTES)
@@ -1170,6 +1173,7 @@ class MainActivity : Activity(), SensorEventListener {
             ttsEngine?.release(); ttsEngine = null
         }
         voiceExecutor.shutdownNow()
+        voiceLogUploader.stop()
         PhoneMediaMonitor.onChange = null
         standbyDestroyed = true
         standbyHandler.removeCallbacks(standbyTick)
@@ -2003,6 +2007,7 @@ class MainActivity : Activity(), SensorEventListener {
                                 val script = VoiceChatRequest.resultScript(requestId, reply.code, text, ms)
                                 runOnUiThread { if (!destroyed && resumed && hasWeb) web.evaluateJavascript(script, null) }
                             }
+                            voiceLogUploader.kick() // a round trip just proved the agent reachable
                         } catch (_: Exception) {
                             val ms = (System.nanoTime() - startedAtNanos) / 1_000_000L
                             val deliver = synchronized(voiceChatRequestGate) { voiceChatRequests.remove(requestId) != null }
@@ -2021,7 +2026,9 @@ class MainActivity : Activity(), SensorEventListener {
         }
 
         @JavascriptInterface
-        fun voiceLogAppend(key: String, lineJson: String) { if (ok(key)) voiceExecutor.execute { VoiceLog.append(this@MainActivity, lineJson) } }
+        fun voiceLogAppend(key: String, lineJson: String) {
+            if (ok(key)) voiceExecutor.execute { VoiceLog.append(this@MainActivity, lineJson); voiceLogUploader.kick() }
+        }
 
         @JavascriptInterface
         fun voiceLogPath(key: String): String = if (ok(key)) VoiceLog.voiceLogPath(this@MainActivity) else ""
