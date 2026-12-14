@@ -16041,6 +16041,16 @@
     PANEL[lang] = { ...(PANEL[lang] || {}), ...Object.fromEntries(VOICE_CHAT_CATALOG_KEYS.map((key, index) => [key, values[index]])) };
   }
 
+  // widgets/phone-files.js calls tp() for every literal it shows (same PANEL mechanism as voice-chat above).
+  const PHONE_FILES_CATALOG = {
+    en: ['Phone files', 'No folders selected. Tap Add folder to choose a folder.', 'Allow the computer to request files', 'Also allow files outside the selected folders, with my permission each time', 'Add folder', 'Remove'],
+    ko: ['폰 파일', '고른 폴더가 없습니다. 폴더 추가를 눌러 폴더를 고르세요.', 'PC가 파일을 요청하도록 허용', '고른 폴더 밖의 파일도, 매번 제 허락을 받아 허용', '폴더 추가', '삭제'],
+  };
+  const PHONE_FILES_CATALOG_KEYS = ['Phone files', 'No folders selected. Tap Add folder to choose a folder.', 'Allow the computer to request files', 'Also allow files outside the selected folders, with my permission each time', 'Add folder', 'Remove'];
+  for (const [lang, values] of Object.entries(PHONE_FILES_CATALOG)) {
+    PANEL[lang] = { ...(PANEL[lang] || {}), ...Object.fromEntries(PHONE_FILES_CATALOG_KEYS.map((key, index) => [key, values[index]])) };
+  }
+
   const HA_VOICE_CONTROL_CATALOG = {
     en: 'Allow voice requests to Home Assistant from the phone',
     tr: 'Telefon üzerinden Home Assistant’a sesli istek gönderilmesine izin ver',

@@ -316,7 +316,12 @@ body.controls-top .battery-reminder { top: 84px; }
 .ov-head small { font-size: 11.5px; font-weight: 400; color: var(--muted); margin-left: 8px; }
 #ovGrid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 10px; overflow-y: auto; }
 .ov-tile {
-  display: flex; flex-direction: column; gap: 5px; padding: 7px; border-radius: 14px; min-height: 0;
+  /* align-items: stretch overrides the HTML spec's UA-stylesheet rule that forces align-items:
+     flex-start on <button> (a form control) once it's made into a flex container (see WHATWG HTML
+     "the rendering" / form controls): without it .ov-map (a grid, so no intrinsic width of its own)
+     shrinks to its content's min-content width instead of filling the tile, and its 12 1fr columns
+     all resolve to 0px because there is almost no width to share out. */
+  display: flex; flex-direction: column; align-items: stretch; gap: 5px; padding: 7px; border-radius: 14px; min-height: 0;
   background: #10141a; border: 1px solid var(--line); text-align: start;
 }
 #ovPcs { margin-inline-start: auto; display: flex; gap: 6px; }
