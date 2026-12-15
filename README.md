@@ -108,10 +108,11 @@ agent's `config.json` directly:
 4. On the phone, open the **Voice chat** widget and start talking.
 
 This is what a round trip through **Have Claude handle it** mode looks like, tested with a request typed into
-the widget's text field (the phone's microphone and speaker weren't part of this test): an acknowledgement
-bubble ("Working on it.") appears right away, followed by the AI's reply bubble marked **DONE**.
+the widget's text field (the phone's microphone and speaker weren't part of this test): a "Claude is working…"
+status line appears while the request runs in the background, then is replaced by the AI's one reply bubble
+marked **DONE** — nothing is spoken or shown as an answer before that.
 
-<img src="docs/hannune/voice-chat-followup.png" width="420" alt="Voice chat widget showing an immediate Working on it acknowledgement bubble followed by an AI reply bubble marked DONE describing the line that was added to the notes file, with the Settings, Have Claude handle it, Hold to talk and Clear chat buttons across the top">
+<img src="docs/hannune/voice-chat-followup.png" width="420" alt="Voice chat widget showing a Claude is working status line while a background task runs, replaced by a single AI reply bubble marked DONE describing the line that was added to the notes file, with the Settings, Have Claude handle it, Hold to talk and Clear chat buttons across the top">
 
 Speech-to-text options, including an offline Whisper tiny model you can download on the phone:
 
