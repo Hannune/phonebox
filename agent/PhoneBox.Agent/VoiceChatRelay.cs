@@ -9,7 +9,7 @@ namespace PhoneBox.Agent;
 /// relay: bad input or not configured), "timeout", "connection_failed", "upstream_status" or "bad_answer" — for the
 /// agent's own voice chat log (see VoiceChatLog.cs), never sent to the phone.</summary>
 public sealed record VoiceChatRelayResult(int Status, string? Error = null, string? Reply = null, string? TaskId = null,
-    string? Raw = null, long? ElapsedMs = null, string Outcome = "rejected");
+    string? Raw = null, long? ElapsedMs = null, string Outcome = "rejected", string? AckKey = null);
 
 /// <summary>
 /// Forwards the phone's recognized speech text, unchanged, to an outside relay address configured in Settings
@@ -85,9 +85,12 @@ public sealed class VoiceChatRelay(ConfigStore config, ILogger<VoiceChatRelay> l
 
             var taskId = doc.RootElement.TryGetProperty("taskId", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
             var raw = doc.RootElement.TryGetProperty("raw", out var rawEl) && rawEl.ValueKind == JsonValueKind.String ? rawEl.GetString() : null;
+            // A machine-readable code (e.g. "relay.ack.working") the phone can show translated instead of the ack
+            // sentence below; optional, and only used if the phone recognizes it (see voice-chat.js's RELAY_ACK_KEYS).
+            var ackKey = doc.RootElement.TryGetProperty("ackKey", out var ackKeyEl) && ackKeyEl.ValueKind == JsonValueKind.String ? ackKeyEl.GetString() : null;
 
             log.LogInformation("voice chat relay: sent {Chars} chars, upstream status 200, {Ms} ms", spoken.Length, sw.ElapsedMilliseconds);
-            return new(200, Reply: ackEl.GetString()!.Trim(), TaskId: taskId, Raw: raw, ElapsedMs: sw.ElapsedMilliseconds, Outcome: "ok");
+            return new(200, Reply: ackEl.GetString()!.Trim(), TaskId: taskId, Raw: raw, ElapsedMs: sw.ElapsedMilliseconds, Outcome: "ok", AckKey: ackKey);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

@@ -242,9 +242,10 @@ public sealed class AgentConfig
         // the bridge switches: the phone's Phone bridge screen follows them (nothing here is a secret). "supported" is what the
         // panel's Phone bridge button waits for: on Windows and Linux there is no bridge, and the screen could only say so.
         bridge = new { Bridge.Clipboard, Bridge.Notifications, Bridge.CopyCodes, supported = bridgeExists ?? BridgeConfig.PlatformHasBridge },
-        // voice chat relay: only whether it is set up, never the server address or model name; RelayEnabled is the
-        // same for the outside relay (POST /api/voicechat/relay) — only whether VoiceChat.RelayUrl is set, never the address
-        voiceChat = new { VoiceChat.Enabled, RelayEnabled = !string.IsNullOrWhiteSpace(VoiceChat.RelayUrl) },
+        // voice chat relay: only whether it is set up, never the server address; RelayEnabled is the same for the
+        // outside relay (POST /api/voicechat/relay) — only whether VoiceChat.RelayUrl is set, never the address.
+        // ModelLabel is a short display name only (see VoiceChatConfig.ModelLabel), never VoiceChat.Model itself.
+        voiceChat = new { VoiceChat.Enabled, RelayEnabled = !string.IsNullOrWhiteSpace(VoiceChat.RelayUrl), ModelLabel = VoiceChat.ModelLabel() },
         // Home Assistant dashboard widget: the server's address, which the phone opens itself; the token stays here.
         // Sent only while a page this phone shows has such a widget; with a .local name, its IP addresses to try too (HaAddress).
         homeAssistant = PagesFor(deviceId).SelectMany(p => p.Widgets ?? []).SelectMany(w => new[] { w }.Concat(StackWidgets.Children(w)
@@ -689,6 +690,21 @@ public sealed class VoiceChatConfig
     public string RelayUrl { get; set; } = "";
     /// <summary>Seconds to wait for the relay's quick acknowledgement before the phone's request fails.</summary>
     public int RelayTimeoutSeconds { get; set; } = 15;
+
+    /// <summary>A short display name for <see cref="Model"/> (its last path segment, without a file extension or an
+    /// ollama-style ":tag"), for the phone's mode button. Null when <see cref="Model"/> is blank. The full value
+    /// (which can carry a local file path) never leaves this computer.</summary>
+    public string? ModelLabel()
+    {
+        var name = Model?.Trim() ?? "";
+        if (name.Length == 0) return null;
+        name = name.Replace('\\', '/').Split('/')[^1];
+        var colon = name.IndexOf(':');
+        if (colon > 0) name = name[..colon];
+        var dot = name.LastIndexOf('.');
+        if (dot > 0) name = name[..dot];
+        return name.Length > 0 ? name : null;
+    }
 }
 
 public sealed class ClaudeConfig

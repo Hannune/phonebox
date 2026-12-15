@@ -32,6 +32,12 @@ const RELAY_ERROR_TEXT = {
 };
 const relayErrorText = (code) => (code && RELAY_ERROR_TEXT[code] ? RELAY_ERROR_TEXT[code]() : null);
 
+// The relay's immediate "ack" reply can tag itself with one of these machine-readable keys (VoiceChatRelay.cs's
+// AckKey, passed through unchanged); the phone shows the matching translated sentence instead of the relay's own
+// ack text. An ack with no key, or a key not in this map, keeps showing the relay's ack text as before.
+const RELAY_ACK_KEYS = new Set(['relay.ack.working', 'relay.ack.progress', 'relay.ack.raw', 'relay.ack.question']);
+const relayAckText = (key) => (RELAY_ACK_KEYS.has(key) ? tp(key) : null);
+
 // Fallback sentences for the sample-voice test, used only if `../voice-test/ko.json` cannot be fetched
 // (the real file, shipped at assets/voice-test/ko.json, is read first).
 const VOICE_TEST_FALLBACK = [
@@ -241,7 +247,7 @@ W['voice-chat'] = {
     // Mode toggle: which PC endpoint a turn goes to. Both buttons are styled as clearly pressable (border,
     // background, a pressed state) because text alone doesn't signal that something is tappable — the chosen
     // one gets a third, brighter look (.vc-mode-active) so the current mode is obvious without reading the label.
-    const gemmaModeBtn = h('button', 'vc-mode-btn', tp('Talk to Gemma directly'));
+    const gemmaModeBtn = h('button', 'vc-mode-btn');
     gemmaModeBtn.type = 'button';
     const relayModeBtn = h('button', 'vc-mode-btn', tp('Have Claude handle it'));
     relayModeBtn.type = 'button';
@@ -250,8 +256,22 @@ W['voice-chat'] = {
     modeNote.hidden = true;
     let modeNoteTimer = 0;
 
+    function localAllowed() { return cfg.voiceChat?.enabled === true; }
     function relayAllowed() { return cfg.voiceChat?.relayEnabled === true; }
+    function gemmaModeLabel() {
+      const model = cfg.voiceChat?.modelLabel;
+      return model ? tpv('Talk to {model} directly', { model }) : tp('Talk to the local model directly');
+    }
     function renderModeButtons() {
+      const local = localAllowed();
+      // A local model that was on (voiceChatMode could be 'gemma') and just got turned off in Settings falls
+      // back to the relay mode, same as an install that never had a local model configured.
+      if (!local && voiceChatMode !== 'relay') {
+        voiceChatMode = 'relay';
+        store.set(VOICE_CHAT_MODE_KEY, 'relay');
+      }
+      gemmaModeBtn.hidden = !local;
+      gemmaModeBtn.textContent = gemmaModeLabel();
       gemmaModeBtn.classList.toggle('vc-mode-active', voiceChatMode === 'gemma');
       relayModeBtn.classList.toggle('vc-mode-active', voiceChatMode === 'relay');
       relayModeBtn.classList.toggle('vc-mode-disabled', !relayAllowed());
@@ -669,7 +689,8 @@ W['voice-chat'] = {
         } else {
           noteConnection(true);
           logEvent('chat_result', { requestId, ok: true, status: r.status, error: '', reply: parsed.reply.trim(), chatMs, model: parsed.model || '', taskId: parsed.taskId || '' });
-          const answerMsg = { role: 'assistant', content: parsed.reply.trim() };
+          const ackText = mode === 'relay' ? relayAckText(parsed.ackKey) : null;
+          const answerMsg = { role: 'assistant', content: ackText || parsed.reply.trim() };
           messages.push(answerMsg);
           answerMsg.timings = { chatMs };
           renderMessages();

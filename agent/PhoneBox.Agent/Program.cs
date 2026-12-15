@@ -1143,7 +1143,7 @@ app.MapPost("/api/voicechat/relay", async (VoiceChatRequestBody? body, VoiceChat
         ttsEngine = body?.TtsEngine ?? "",
     });
     return result.Error is null
-        ? Results.Ok(new { ok = true, reply = result.Reply, taskId = result.TaskId, raw = result.Raw })
+        ? Results.Ok(new { ok = true, reply = result.Reply, taskId = result.TaskId, raw = result.Raw, ackKey = result.AckKey })
         : Results.Json(new { error = result.Error }, statusCode: result.Status);
 });
 

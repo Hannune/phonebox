@@ -1028,6 +1028,44 @@ public class ConfigTests
         Assert.False(config.ComputerNotifications.TitleOnly);
     }
 
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("gemma-test", "gemma-test")]
+    [InlineData("gemma3:27b", "gemma3")]
+    [InlineData("models/gemma-3-27b-it-Q4_K_M.gguf", "gemma-3-27b-it-Q4_K_M")]
+    [InlineData(@"C:\models\gemma.gguf", "gemma")]
+    public void VoiceChatModelLabelTrimsPathExtensionAndTag(string model, string? expected)
+    {
+        Assert.Equal(expected, new VoiceChatConfig { Model = model }.ModelLabel());
+    }
+
+    [Fact]
+    public void VoiceChatForPhoneSendsOnlyEnabledFlagsAndModelLabelNeverTheAddressesOrFullModel()
+    {
+        var config = Load("""{"voiceChat":{"enabled":true,"baseUrl":"http://127.0.0.1:8080","model":"models/gemma-3-27b-it-Q4_K_M.gguf","relayUrl":"http://127.0.0.1:9000"}}""");
+        var voiceChat = JsonSerializer.SerializeToElement(config.ToPublic(), ConfigStore.WriteOpts).GetProperty("voiceChat");
+
+        Assert.True(voiceChat.GetProperty("enabled").GetBoolean());
+        Assert.True(voiceChat.GetProperty("relayEnabled").GetBoolean());
+        Assert.Equal("gemma-3-27b-it-Q4_K_M", voiceChat.GetProperty("modelLabel").GetString());
+        Assert.False(voiceChat.TryGetProperty("baseUrl", out _));
+        Assert.False(voiceChat.TryGetProperty("model", out _));
+        Assert.False(voiceChat.TryGetProperty("relayUrl", out _));
+    }
+
+    [Fact]
+    public void VoiceChatForPhoneDefaultsToRelayOnlySignalsWhenNoLocalModelIsConfigured()
+    {
+        // No local model set up at all: the phone's widget falls back to relay-only mode and hides the
+        // local-model button using exactly these two fields (see voice-chat.js's renderModeButtons).
+        var config = Load("""{"voiceChat":{"enabled":false,"relayUrl":"http://127.0.0.1:9000"}}""");
+        var voiceChat = JsonSerializer.SerializeToElement(config.ToPublic(), ConfigStore.WriteOpts).GetProperty("voiceChat");
+
+        Assert.False(voiceChat.GetProperty("enabled").GetBoolean());
+        Assert.True(voiceChat.GetProperty("relayEnabled").GetBoolean());
+        Assert.False(voiceChat.TryGetProperty("modelLabel", out _));
+    }
+
     [Fact]
     public void ComputerNotificationsAppsAreNormalized()
     {

@@ -4,7 +4,7 @@ import org.json.JSONObject
 
 /**
  * Validates and reports results for `postVoiceChat`, modeled on [HaVoiceRequest]/`postHaVoice`
- * (`MainActivity.kt:1637-1710`). The path is one of [ALLOWED_PATHS] — the "Talk to Gemma directly" mode's own
+ * (`MainActivity.kt:1637-1710`). The path is one of [ALLOWED_PATHS] — the local model mode's own
  * `/api/voicechat` or the "Have Claude handle it" mode's `/api/voicechat/relay` — chosen by `voice-chat.js` and
  * checked again here so the bridge can never be made to call an arbitrary agent path.
  */
