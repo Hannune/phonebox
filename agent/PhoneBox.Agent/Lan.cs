@@ -211,6 +211,14 @@ public static class Lan
         // Voice chat's own on-phone log (VoiceLog.kt), uploaded in batches; a no-op unless PHONEBOX_VOICECHAT_LOG_DIR
         // is set (see VoiceChatLog.cs), same as /api/voicechat itself above it.
         || path == "/api/voicechat/phonelog"
+        // Voice chat's outside relay: a paired-phone action the same way. The phone's recognized text is forwarded,
+        // unchanged, to the relay address configured in Settings (VoiceChatConfig.RelayUrl), which never reaches the
+        // phone. /api/voicechat/say (the relay's own answer coming back) is not listed here: it is loopback-only.
+        || path == "/api/voicechat/relay"
+        // Voice chat's own backfill for replies the phone's live push/poll path missed while it was away longer
+        // than PushStore keeps events for; read-only, and the only thing it hands back is the phone's own recent
+        // voice-chat replies (see VoiceChatSayStore.cs). /api/voicechat/say (posting a new one in) stays loopback-only.
+        || path == "/api/voicechat/say/recent"
         // the Synced lyrics widget: the playing track's lyrics (LRCLIB is asked only for a widget with its lookup on)
         || path == "/api/lyrics" || path == "/api/wallpaper" || path == "/api/font" || path == "/api/llamaswap"
         // the Pet widget's characters: a character's frame list and its PNG frames (read-only, <config dir>/pets); the

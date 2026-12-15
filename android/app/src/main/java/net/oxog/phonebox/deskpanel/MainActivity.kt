@@ -1977,13 +1977,16 @@ class MainActivity : Activity(), SensorEventListener {
         fun voiceSpeakStop(key: String) { if (ok(key)) voiceExecutor.execute { ttsEngine?.stop() } }
 
         /**
-         * Relays the phone's recognized text (and conversation history) to the PC agent's POST /api/voicechat and
-         * returns its reply text; modeled on postHaVoice above. The path is fixed (VoiceChatRequest.PATH), unlike
-         * postHaVoice: the widget is not on the page's agent-path allow-list, it calls this bridge method directly.
+         * Relays the phone's recognized text (and conversation history) to the PC agent and returns its reply
+         * text; modeled on postHaVoice above. [path] picks which of the two fixed voice-chat endpoints to call —
+         * `voice-chat.js`'s mode toggle decides between them, but `VoiceChatRequest.accepted` rejects anything
+         * outside `VoiceChatRequest.ALLOWED_PATHS` so this bridge method can never be made to call an arbitrary
+         * agent path. Unlike postHaVoice: the widget is not on the page's agent-path allow-list, it calls this
+         * bridge method directly.
          */
         @JavascriptInterface
-        fun postVoiceChat(key: String, requestId: Int, bodyJson: String, timeoutMs: Int): Boolean {
-            if (!ok(key) || destroyed || !resumed || !VoiceChatRequest.accepted(requestId, bodyJson, timeoutMs)) return false
+        fun postVoiceChat(key: String, requestId: Int, path: String, bodyJson: String, timeoutMs: Int): Boolean {
+            if (!ok(key) || destroyed || !resumed || !VoiceChatRequest.accepted(requestId, path, bodyJson, timeoutMs)) return false
             return try {
                 synchronized(voiceChatRequestGate) {
                     val startedAtNanos = System.nanoTime()
@@ -1991,7 +1994,7 @@ class MainActivity : Activity(), SensorEventListener {
                         try {
                             val reply = link.request(
                                 "POST",
-                                VoiceChatRequest.PATH,
+                                path,
                                 bodyJson.toByteArray(Charsets.UTF_8),
                                 "application/json",
                                 timeoutMs,

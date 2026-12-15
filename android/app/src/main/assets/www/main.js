@@ -38,7 +38,7 @@ import './widgets/pet.js';
 import './widgets/phoneapps.js';
 import './widgets/ha-voice.js';
 import './widgets/phone-files.js';
-import './widgets/voice-chat.js';
+import { pushVoiceChatSay, fetchVoiceChatSayBackfill } from './widgets/voice-chat.js';
 
 // PhoneBox desk panel. Pages are grids of widgets, designed in the agent's settings page.
 // A phone is 12 × 6. A tablet keeps the 12 columns and adds rows, so the page holds more widgets.
@@ -140,8 +140,9 @@ let refreshBatteryReminder;
 export let aodOn = !PREVIEW && store.get('aod', false) === true;
 let aodExitTimer = 0;
 export let evSeq = null;          // last event seq the agent reported in a state (notifications, page switches…)
-let evReplay = false;             // the agent restarted: the next poll replays the events it kept (from 0)
-let evGen = 0;                    // bumped when a restart arms evReplay, so an answer already in flight cannot disarm a newer one
+let evReplay = false;             // the next poll must fetch the backlog (an agent restart, or a wake from idle) before live events
+let evReplaySince = null;         // seq to resume that fetch from (null/0 = from the start, an agent restart; otherwise where this run's reader left off)
+let evGen = 0;                    // bumped when a restart or a wake arms evReplay, so an answer already in flight cannot disarm a newer one
 let stateTs = 0;                  // server ts of the newest state applied (a late response must not reset the events)
 let stateTsAt = 0;                // when (on this phone's clock) the state carrying stateTs arrived
 /** The computer's clock now, from the newest state's ts and the time since it arrived: an age taken against it does
@@ -2432,6 +2433,9 @@ export function handleEvent(e) {
     if (e.data.step === 'next' || e.data.step === 'prev') stepPage(e.data.step);
     else requestPage(e.data);
   }
+  // The PC agent pushing something the Claude-relay mode's voice-chat widget should say when it is quiet — see
+  // the widget's own pushVoiceChatSay() for the queueing/reading rules (the widget decides when it is quiet).
+  else if (e.kind === 'voicechat.say' && e.data) pushVoiceChatSay(e.data);
   else if (e.kind === 'back' && e.data) requestBack(e.data.rule);
   else if (e.kind === 'refresh') { loadConfig(); loadQuotas(); loadLlamaSwap(); loadWork(); loadPush(); loadWeather(true); loadCalendar(); }
   else if (e.kind === 'reload') location.reload();
@@ -4549,7 +4553,7 @@ export function applyState(s, replayGen = null) {
   if (fresh) {
     if (s.ts != null) { stateTs = s.ts; stateTsAt = Date.now(); }
     // the agent restarted: it counts events from 0 again — forget what was handled and replay its backlog once
-    if (evSeq != null && s.evSeq != null && s.evSeq < evSeq) { evSeen.clear(); evQueue = []; evDrop = 0; evReplay = true; evGen++; evSeq = 0; }
+    if (evSeq != null && s.evSeq != null && s.evSeq < evSeq) { evSeen.clear(); evQueue = []; evDrop = 0; evReplay = true; evReplaySince = 0; evGen++; evSeq = 0; }
     evSeq = Math.max(evSeq ?? 0, s.evSeq ?? 0);
   }
   // the "back" event can be missed while offline; the list of active rules settles it
@@ -4619,6 +4623,12 @@ document.addEventListener('visibilitychange', () => {
 });
 // what the paused panel skipped is fetched at once, not at the next interval
 function wokeUp() {
+  // the stream was shut while hidden; its reconnect won't hand back what it missed (see poll()), so the next poll must —
+  // armed here, before that reconnect's own state frame can advance evSeq past this run's own backlog
+  if (evSeq != null) { evReplay = true; evReplaySince = evSeq; evGen++; }
+  // voicechat.say pushes older than a minute are already gone from that general backlog by the time it replays;
+  // this is voice chat's own longer-lived backfill (see voice-chat.js's fetchVoiceChatSayBackfill())
+  fetchVoiceChatSayBackfill();
   if (!online) return;
   loadConfig(); loadPush(); loadApprovals();
   watchMedia(true);
@@ -4634,13 +4644,14 @@ let pollFails = 0;
 export const pollWait = (fails) => (fails > 0 ? Math.min(10_000, 1000 * 2 ** fails) : 1000);
 
 export async function poll() {
-  // a pending replay must go through even while the stream is live: the stream only sends events newer than
-  // its own connect, so the poll is the only way to get the ones the restarted agent queued before it
+  // a pending replay must go through even while the stream is live: a reconnect (after an agent restart, or after this
+  // panel was hidden and the shell closed the stream) only sends events newer than itself, so the poll is the only way
+  // to get the backlog — from 0 for a restart, from where this run's reader left off for a wake (see wokeUp())
   if (idle()) { setTimeout(poll, 2000); return; }
   if (!streaming() || evReplay) {
-    const replay = evReplay, gen = evGen;
+    const replay = evReplay, gen = evGen, since = evReplaySince;
     try {
-      const s = await api('/state' + (replay ? '?ev=0' : evSeq != null ? '?ev=' + evSeq : ''));
+      const s = await api('/state' + (replay ? '?ev=' + (since ?? 0) : evSeq != null ? '?ev=' + evSeq : ''));
       pollFails = 0;
       // disarm only when this replay's own answer applied: a stale answer or a restart armed meanwhile keeps it
       // on, and so does an answer that ends before the seqs pushed out of the full buffer — the next pass gets them

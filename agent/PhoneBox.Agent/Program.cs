@@ -160,6 +160,8 @@ builder.Services.AddSingleton(sp => new PhoneFiles(sp.GetRequiredService<ConfigS
 builder.Services.AddSingleton<CopilotApprovals>();
 builder.Services.AddSingleton<HomeAssistant>();
 builder.Services.AddSingleton<VoiceChat>();
+builder.Services.AddSingleton<VoiceChatRelay>();
+builder.Services.AddSingleton<VoiceChatSayStore>();
 builder.Services.AddSingleton<AppConsole>();
 builder.Services.AddSingleton<Dictation>();
 builder.Services.AddSingleton<SpectrumAnalyzer>();
@@ -1122,6 +1124,78 @@ app.MapPost("/api/voicechat/phonelog", async (HttpRequest req, CancellationToken
     }
 });
 
+// Voice chat's outside relay (no widget needed): the phone sends recognized speech text, unchanged, which this agent
+// forwards to the outside relay address configured in Settings (VoiceChatConfig.RelayUrl) and returns only the
+// relay's short acknowledgement (plus a task id and, if the relay sent one, its full-text answer). What the relay
+// does with the text — which workspace it picks, what it asks a coding agent — is outside this agent entirely.
+app.MapPost("/api/voicechat/relay", async (VoiceChatRequestBody? body, VoiceChatRelay relay, CancellationToken ct) =>
+{
+    var result = await relay.RelayAsync(body?.Text, body?.SttEngine, body?.TtsEngine, ct);
+    VoiceChatLog.AppendServerLine(new
+    {
+        at = VoiceChatLog.NowKst().ToString("O"),
+        step = "relay",
+        textLength = (body?.Text ?? "").Length,
+        elapsedMs = result.ElapsedMs,
+        outcome = result.Outcome,
+        error = result.Error ?? "",
+        sttEngine = body?.SttEngine ?? "",
+        ttsEngine = body?.TtsEngine ?? "",
+    });
+    return result.Error is null
+        ? Results.Ok(new { ok = true, reply = result.Reply, taskId = result.TaskId, raw = result.Raw })
+        : Results.Json(new { error = result.Error }, statusCode: result.Status);
+});
+
+// Voice chat relay's own answer coming back: the relay (running on this computer, never reachable over Wi-Fi or
+// Tailscale) posts what the phone should hear once its background work is ready to say something. Loopback only —
+// never added to Lan.cs's Wi-Fi allow-list — because nothing outside this computer should be able to make the
+// phone read out arbitrary text.
+app.MapPost("/api/voicechat/say", async (HttpContext ctx, PushStore push, VoiceChatSayStore sayStore, CancellationToken ct) =>
+{
+    if (ctx.Connection.RemoteIpAddress is not { } remote || !System.Net.IPAddress.IsLoopback(remote))
+        return Results.StatusCode(403);
+    VoiceChatSayBody? body;
+    try { body = await ctx.Request.ReadFromJsonAsync<VoiceChatSayBody>(new JsonSerializerOptions(JsonSerializerDefaults.Web), ct); }
+    catch (JsonException) { return Results.BadRequest(new { error = "bad json" }); }
+    var say = (body?.Say ?? "").Trim();
+    if (say.Length == 0) return Results.BadRequest(new { error = "say is required" });
+    var raw = body?.Raw ?? "";
+    var kind = body?.Kind ?? "";
+    var taskId = body?.TaskId ?? "";
+
+    VoiceChatLog.AppendServerLine(new
+    {
+        at = VoiceChatLog.NowKst().ToString("O"),
+        step = "say",
+        kind,
+        taskId,
+        sayLength = say.Length,
+        rawLength = raw.Length,
+    });
+
+    // kept separately from PushStore's own event queue, whose Since() only looks back a minute: a phone away longer
+    // than that backfills from here instead (GET /api/voicechat/say/recent). The backfill item's own seq is carried
+    // in the push payload too (sayRecentSeq) so the phone can tell the two deliveries of the same message apart
+    // from an actual new one, no matter which arrives first.
+    var item = sayStore.Add(taskId, kind, say, raw);
+    var payload = JsonSerializer.SerializeToElement(new { say, raw, kind, taskId, ts = item.Ts, sayRecentSeq = item.Seq });
+    var e = push.Emit("voicechat.say", payload);
+    return Results.Ok(new { ok = true, seq = e.Seq });
+});
+
+// Backfill for voice-chat replies the phone's live push/poll path missed because it was away longer than
+// PushStore keeps events for (a minute). Read-only and phone-only (see Lan.cs); loopback is not required here
+// because, unlike /api/voicechat/say above, nothing is accepted from outside — only recent replies are handed back.
+app.MapGet("/api/voicechat/say/recent", (long? since, VoiceChatSayStore sayStore) =>
+{
+    var items = sayStore.RecentSince(since ?? 0);
+    return Results.Ok(new
+    {
+        items = items.Select(i => new { sayRecentSeq = i.Seq, taskId = i.TaskId, kind = i.Kind, say = i.Say, raw = i.Raw, ts = i.Ts }),
+    });
+});
+
 // App console (widget): the focused app's profile (labels only) and its keys, by profile id and slot.
 app.MapGet("/api/console", (string? widget, HttpRequest req, AppConsole console) =>
 {
@@ -2009,11 +2083,17 @@ internal sealed record HomeAssistantVoiceRequest(string? Text);
 /// <summary>One earlier turn in the body of POST /api/voicechat.</summary>
 internal sealed record VoiceChatRequestTurn(string? Role, string? Text);
 
-/// <summary>Body of POST /api/voicechat: the phone's newly recognized text and, optionally, its own record of the
-/// conversation so far (oldest first). SttEngine/TtsEngine are the engine ids the phone picked for this turn (for
-/// the voice chat log, VoiceChatLog.cs; the relay itself never reads them), sent since 0.12.5 — an older app sends
-/// neither and both log as empty.</summary>
+/// <summary>Body of POST /api/voicechat and POST /api/voicechat/relay: the phone's newly recognized text and,
+/// optionally, its own record of the conversation so far (oldest first; only /api/voicechat uses History). SttEngine/
+/// TtsEngine are the engine ids the phone picked for this turn (for the voice chat log, VoiceChatLog.cs; passed on
+/// to the outside relay by /api/voicechat/relay, never read by /api/voicechat's own LLM call), sent since 0.12.5 —
+/// an older app sends neither and both log as empty.</summary>
 internal sealed record VoiceChatRequestBody(string? Text, List<VoiceChatRequestTurn>? History, string? SttEngine = null, string? TtsEngine = null);
+
+/// <summary>Body of POST /api/voicechat/say: the outside relay's own answer coming back, loopback-only (see Program.cs's
+/// call site). Kind is one of "question", "progress", "done" or "error", decided by the relay; Raw is its full,
+/// unsummarized text (or empty), which the phone may show behind a "see the original" button.</summary>
+internal sealed record VoiceChatSayBody(string? Say, string? Raw, string? Kind, string? TaskId);
 
 public partial class Program
 {

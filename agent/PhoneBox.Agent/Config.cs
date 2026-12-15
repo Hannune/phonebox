@@ -242,8 +242,9 @@ public sealed class AgentConfig
         // the bridge switches: the phone's Phone bridge screen follows them (nothing here is a secret). "supported" is what the
         // panel's Phone bridge button waits for: on Windows and Linux there is no bridge, and the screen could only say so.
         bridge = new { Bridge.Clipboard, Bridge.Notifications, Bridge.CopyCodes, supported = bridgeExists ?? BridgeConfig.PlatformHasBridge },
-        // voice chat relay: only whether it is set up, never the server address or model name
-        voiceChat = new { VoiceChat.Enabled },
+        // voice chat relay: only whether it is set up, never the server address or model name; RelayEnabled is the
+        // same for the outside relay (POST /api/voicechat/relay) — only whether VoiceChat.RelayUrl is set, never the address
+        voiceChat = new { VoiceChat.Enabled, RelayEnabled = !string.IsNullOrWhiteSpace(VoiceChat.RelayUrl) },
         // Home Assistant dashboard widget: the server's address, which the phone opens itself; the token stays here.
         // Sent only while a page this phone shows has such a widget; with a .local name, its IP addresses to try too (HaAddress).
         homeAssistant = PagesFor(deviceId).SelectMany(p => p.Widgets ?? []).SelectMany(w => new[] { w }.Concat(StackWidgets.Children(w)
@@ -683,6 +684,11 @@ public sealed class VoiceChatConfig
     public int TimeoutSeconds { get; set; } = 60;
     /// <summary>The most turns of the phone's own conversation history sent along with the new text.</summary>
     public int HistoryTurns { get; set; } = 8;
+    /// <summary>The outside relay's base address (for example "http://host:port"), without a path. Empty turns the
+    /// relay off. Never sent to the phone (only whether it is set, see <see cref="ForPhone"/>'s RelayEnabled).</summary>
+    public string RelayUrl { get; set; } = "";
+    /// <summary>Seconds to wait for the relay's quick acknowledgement before the phone's request fails.</summary>
+    public int RelayTimeoutSeconds { get; set; } = 15;
 }
 
 public sealed class ClaudeConfig
