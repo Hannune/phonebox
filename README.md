@@ -101,7 +101,10 @@ agent's `config.json` directly:
    open the page you want it on, find the **Add a widget** card, type "Voice chat" into its
    "Search {n} widgets…" box, and click the 🎙️ **Voice chat** result. (Editing `config.json` works too — add
    an entry like `{ "id": "<unique id>", "type": "voice-chat", "x": 0, "y": 0, "w": 10, "h": 6 }` to that
-   page's `widgets` array.)
+   page's `widgets` array.) If the page is full, it shows "No free space on this page — make room first"
+   instead of adding the widget — either create a new page (**New page → Blank page**) and add it there, or
+   remove an existing widget to make room. Click **Save** afterward; it shows "Saved — the phone updates
+   within a few seconds".
 4. On the phone, open the **Voice chat** widget and start talking.
 
 This is what a round trip through **Have Claude handle it** mode looks like, tested with a request typed into
