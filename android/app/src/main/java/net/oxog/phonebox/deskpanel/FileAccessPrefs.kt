@@ -19,8 +19,12 @@ object FileAccessPrefs {
     fun setOutsideEnabled(context: Context, on: Boolean) { prefs(context).edit().putBoolean("outsideFolders", on).apply() }
 
     /** Whether the OS currently grants the broad access that outside-folder requests need. */
-    fun hasOutsidePermission(context: Context): Boolean = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
-        else context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    fun hasOutsidePermission(context: Context): Boolean = when {
+        Build.VERSION.SDK_INT >= 30 -> Environment.isExternalStorageManager()
+        // checkSelfPermission needs API 23; below that, dangerous permissions are granted at install time.
+        Build.VERSION.SDK_INT >= 23 -> context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        else -> true
+    }
 
     /** True, and remembers the new value, only the first time [hasOutsidePermission] differs from the last check
      *  (e.g. after returning from the system settings screen); lets the caller push state just on real changes. */

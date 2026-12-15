@@ -1,9 +1,14 @@
 package net.oxog.phonebox.deskpanel
 
 import android.content.Context
+import android.os.Build
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 /**
  * The voice-chat widget's own on-phone log: one JSON object per line, append-only, each one a moment the widget's
@@ -29,6 +34,15 @@ object VoiceLog {
     private fun file(context: Context): File = File(context.filesDir, FILE_NAME)
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    /** Current time as an Instant#toString()-style UTC timestamp. java.time needs API 26; below that, format it by hand. */
+    private fun nowIso(): String = if (Build.VERSION.SDK_INT >= 26) {
+        java.time.Instant.now().toString()
+    } else {
+        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        fmt.timeZone = TimeZone.getTimeZone("UTC")
+        fmt.format(Date())
+    }
+
     fun voiceLogPath(context: Context): String = file(context).absolutePath
 
     /**
@@ -47,7 +61,7 @@ object VoiceLog {
         val seq = p.getLong(KEY_NEXT_SEQ, 1L)
         p.edit().putLong(KEY_NEXT_SEQ, seq + 1).apply()
         parsed.put("seq", seq)
-        parsed.put("receivedAt", java.time.Instant.now().toString())
+        parsed.put("receivedAt", nowIso())
         val target = file(context)
         target.appendText(parsed.toString() + "\n")
         trimIfTooBig(context, target)

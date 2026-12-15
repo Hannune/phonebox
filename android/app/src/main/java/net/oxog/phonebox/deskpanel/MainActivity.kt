@@ -1359,7 +1359,8 @@ class MainActivity : Activity(), SensorEventListener {
                     try {
                         if (Build.VERSION.SDK_INT >= 30) startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                             android.net.Uri.parse("package:$packageName")))
-                        else requestPermissions(arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE), FILE_ACCESS_OUTSIDE_PERMISSION)
+                        // requestPermissions needs API 23; below that, dangerous permissions are granted at install time.
+                        else if (Build.VERSION.SDK_INT >= 23) requestPermissions(arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE), FILE_ACCESS_OUTSIDE_PERMISSION)
                     } catch (_: Exception) {}
                 }
             }

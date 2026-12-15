@@ -6,7 +6,9 @@ import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONArray
@@ -225,12 +227,19 @@ class SupertonicTts(private val context: Context) : VoiceTtsEngine {
 
     private fun playAndWaitUnlessStopped(wav: FloatArray) {
         if (wav.isEmpty()) return
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-            .setBufferSizeInBytes(wav.size * 2)
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .build()
+        // AudioTrack.Builder needs API 23; below that, build the same static-mode track the old constructor way.
+        val track = if (Build.VERSION.SDK_INT >= 23) {
+            AudioTrack.Builder()
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                .setBufferSizeInBytes(wav.size * 2)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+        } else {
+            @Suppress("DEPRECATION")
+            AudioTrack(AudioManager.STREAM_MUSIC, SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, wav.size * 2, AudioTrack.MODE_STATIC)
+        }
         audioTrack = track
         val pcm = ShortArray(wav.size) { i -> (wav[i].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort() }
         track.write(pcm, 0, pcm.size)
