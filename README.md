@@ -74,21 +74,41 @@ and text-to-speech both run on the phone itself. Talking directly to a local lan
 Code's relay is an optional mode of the same widget (set a `BaseUrl` and `Model` in the agent's voice chat
 settings), not required for the relay to work.
 
-1. In the PhoneBox agent's settings, turn on voice chat and set `VoiceChat.RelayUrl` to the voice-relay
-   service's address (for example `http://127.0.0.1:8787`); the agent appends the path itself.
+There's no field for this in the agent's settings screen — `voiceChat.relayUrl` has to be set by editing the
+agent's `config.json` directly:
+
+1. Open the agent's `config.json` in a text editor and add (or edit) a `voiceChat` object with a `relayUrl`
+   key set to the voice-relay service's address, for example:
+
+   ```json
+   "voiceChat": { "relayUrl": "http://127.0.0.1:8787" }
+   ```
+
+   The agent appends the rest of the path itself. Don't set `voiceChat.enabled` — that switch is for talking
+   directly to a local language model instead, and turning it on adds an extra "Talk to {model} directly"
+   button to the widget that isn't needed for the Claude relay. The agent picks up the change automatically
+   within a second or so; no restart is required.
+
+   `config.json`'s location depends on the OS the agent runs on:
+   - Windows: `%APPDATA%\PhoneBox\config.json`
+   - Linux: `~/.config/PhoneBox/config.json` (or `$XDG_CONFIG_HOME/PhoneBox/config.json`)
+   - macOS: `~/Library/Application Support/PhoneBox/config.json`
+
 2. Start the voice-relay service with Docker, following [voice-relay/README.md](voice-relay/README.md) — it
    covers the config and `.env` files, the workspaces it's allowed to touch, and bringing it up with
    `docker compose up -d --build`.
-3. On the phone, open the **Voice chat** widget and start talking.
+3. The **Voice chat** widget isn't on any page by default, so add it to one: in the agent's settings screen,
+   open the page you want it on, find the **Add a widget** card, type "Voice chat" into its
+   "Search {n} widgets…" box, and click the 🎙️ **Voice chat** result. (Editing `config.json` works too — add
+   an entry like `{ "id": "<unique id>", "type": "voice-chat", "x": 0, "y": 0, "w": 10, "h": 6 }` to that
+   page's `widgets` array.)
+4. On the phone, open the **Voice chat** widget and start talking.
 
 This is what a round trip through **Have Claude handle it** mode looks like, tested with a request typed into
-the widget's text field (the phone's microphone and speaker weren't part of this test):
+the widget's text field (the phone's microphone and speaker weren't part of this test): an acknowledgement
+bubble ("Working on it.") appears right away, followed by the AI's reply bubble marked **DONE**.
 
-<img src="docs/hannune/voice-chat-request.png" width="420" alt="Voice chat widget with a typed request in the text field, asking to append a line to a notes file in a project folder">
-
-A follow-up request in the same session gets an immediate reply and a result bubble together:
-
-<img src="docs/hannune/voice-chat-followup.png" width="420" alt="Voice chat widget showing the immediate reply Working on it, and a result bubble marked DONE describing the line that was added to the notes file">
+<img src="docs/hannune/voice-chat-followup.png" width="420" alt="Voice chat widget showing an immediate Working on it acknowledgement bubble followed by an AI reply bubble marked DONE describing the line that was added to the notes file, with the Settings, Have Claude handle it, Hold to talk and Clear chat buttons across the top">
 
 Speech-to-text options, including an offline Whisper tiny model you can download on the phone:
 

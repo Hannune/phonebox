@@ -65,9 +65,22 @@ plain pattern matching or by calling Claude Code itself.
 
 ## Phone / agent setup
 
-In the PhoneBox agent's settings, set the voice chat relay URL
-(`VoiceChatConfig.RelayUrl`) to this service's address, e.g. `http://127.0.0.1:8787`
+There's no field for this in the agent's settings screen — edit the agent's
+`config.json` directly and add a `voiceChat` object with a `relayUrl` key set to this
+service's address, e.g.:
+
+```json
+"voiceChat": { "relayUrl": "http://127.0.0.1:8787" }
+```
+
 (the agent appends `/relay/say` itself — see `agent/PhoneBox.Agent/VoiceChatRelay.cs`).
+Don't set `voiceChat.enabled` alongside it — that switch is for talking directly to a
+local language model instead, and only adds an extra button to the phone's widget; it's
+not needed for the relay. The agent picks up `config.json` changes automatically within
+a second or so, no restart required. See the root [README](../README.md#voice-chat-talk-to-claude-code-hear-the-answer)
+for `config.json`'s path on each OS and for adding the **Voice chat** widget to a page
+(it isn't on any page by default).
+
 This address is loopback-only by design: the agent never exposes it to the phone or
 over the network, so the relay only needs to be reachable from the same machine the
 agent runs on.
