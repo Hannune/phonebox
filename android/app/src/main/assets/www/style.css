@@ -3071,11 +3071,6 @@ body.e-ink :is(.w-onair.on .oa-sign, .dc-mic.on) {
 .vc-bubble-raw { margin-top: 4px; font-size: 11.5px; color: var(--muted); word-break: break-word; overflow-wrap: anywhere; white-space: pre-wrap; }
 .vc-timings { margin-top: 6px; font-size: 10.5px; color: var(--muted); word-break: break-word; overflow-wrap: anywhere; white-space: pre-wrap; }
 .vc-partial { flex: none; color: var(--muted); font-size: 12.5px; font-style: italic; word-break: break-word; overflow-wrap: anywhere; white-space: pre-wrap; }
-.vc-working-status {
-  flex: none; margin: 4px 0; padding: 6px 10px; border-radius: 10px;
-  border: 1px dashed var(--accent, #4c8dff); color: var(--accent, #4c8dff);
-  font-size: 12.5px; font-weight: 600; text-align: center;
-}
 
 .vc-bar {
   display: flex; align-items: center; gap: 10px; flex: none;

@@ -35,7 +35,7 @@ const relayErrorText = (code) => (code && RELAY_ERROR_TEXT[code] ? RELAY_ERROR_T
 // The relay's immediate "ack" reply can tag itself with one of these machine-readable keys (VoiceChatRelay.cs's
 // AckKey, passed through unchanged); the phone shows the matching translated sentence instead of the relay's own
 // ack text. An ack with no key, or a key not in this map, keeps showing the relay's ack text as before.
-const RELAY_ACK_KEYS = new Set(['relay.ack.working', 'relay.ack.progress', 'relay.ack.raw', 'relay.ack.question', 'relay.ack.none']);
+const RELAY_ACK_KEYS = new Set(['relay.ack.working', 'relay.ack.progress', 'relay.ack.raw', 'relay.ack.question']);
 const relayAckText = (key) => (RELAY_ACK_KEYS.has(key) ? tp(key) : null);
 
 // Fallback sentences for the sample-voice test, used only if `../voice-test/ko.json` cannot be fetched
@@ -301,29 +301,13 @@ W['voice-chat'] = {
     const msgList = h('div', 'vc-msgs');
     const partialRow = h('div', 'vc-partial');
     partialRow.hidden = true;
-    // Shown instead of an answer bubble while waiting for a 'relay.ack.none' turn's real answer (a later
-    // voicechat.say push): not a message bubble, just a status line, since there is no reply text yet to show one
-    // with. workingStatusTaskId is null while hidden, otherwise the taskId (possibly '') it is waiting on.
-    let workingStatusTaskId = null;
-    const workingStatusRow = h('div', 'vc-working-status', tp('Claude is working…'));
-    workingStatusRow.hidden = true;
-    function showWorkingStatus(taskId) {
-      workingStatusTaskId = taskId || '';
-      workingStatusRow.hidden = false;
-      requestAnimationFrame(() => { msgList.scrollTop = msgList.scrollHeight; });
-    }
-    function hideWorkingStatus() {
-      if (workingStatusTaskId === null) return;
-      workingStatusTaskId = null;
-      workingStatusRow.hidden = true;
-    }
     const mic = h('button', 'vc-mic', tp('Hold to talk'));
     mic.type = 'button';
     const clearBtn = h('button', 'vc-clear', tp('Clear chat'));
     clearBtn.type = 'button';
     const chatBar = h('div', 'vc-bar', mic, clearBtn);
 
-    const chatView = h('div', 'vc-chat-view', modeBar, modeNote, msgList, workingStatusRow, partialRow, chatBar);
+    const chatView = h('div', 'vc-chat-view', modeBar, modeNote, msgList, partialRow, chatBar);
 
     // --- settings view -----------------------------------------------------
     const backBtn = h('button', 'vc-back', tp('Back'));
@@ -539,7 +523,6 @@ W['voice-chat'] = {
     }
 
     function endTurn(assistantMsg, { sttEngine, ttsEngine, ttsFirstSoundMs, chatMs, error }) {
-      if (error) hideWorkingStatus();
       const totalMs = turnStart ? Math.round(performance.now() - turnStart) : null;
       if (assistantMsg) {
         assistantMsg.timings = { sttMs, chatMs, ttsFirstSoundMs, totalMs, sttEngine, ttsEngine };
@@ -581,7 +564,6 @@ W['voice-chat'] = {
 
     function onSay(item) {
       if (!alive) return;
-      if (workingStatusTaskId !== null && item.taskId === workingStatusTaskId) hideWorkingStatus();
       logEvent('say_received', { taskId: item.taskId, kind: item.kind, chars: item.say.length });
       const msg = { role: 'assistant', content: item.say, source: 'push', raw: item.raw, pushKind: item.kind, taskId: item.taskId };
       messages.push(msg);
@@ -712,12 +694,6 @@ W['voice-chat'] = {
         } else {
           noteConnection(true);
           logEvent('chat_result', { requestId, ok: true, status: r.status, error: '', reply: parsed.reply.trim(), chatMs, model: parsed.model || '', taskId: parsed.taskId || '' });
-          if (mode === 'relay' && parsed.ackKey === 'relay.ack.none') {
-            logEvent('relay_ack_silent', { requestId, taskId: parsed.taskId || '' });
-            showWorkingStatus(parsed.taskId || '');
-            endTurn(null, { sttEngine, ttsEngine: engines.selected?.tts, chatMs });
-            return;
-          }
           const ackText = mode === 'relay' ? relayAckText(parsed.ackKey) : null;
           const answerMsg = { role: 'assistant', content: ackText || parsed.reply.trim() };
           messages.push(answerMsg);
