@@ -65,6 +65,21 @@ A file outside the folders you picked in step 6 isn't fetched automatically: tur
 "Also allow files outside the selected folders" switch only lets the app ask, and the phone still asks you to
 allow it, one request at a time.
 
+## Voice chat: talk to Claude Code, hear the answer
+
+Speak to the phone and a [voice-relay](voice-relay/README.md) service on your computer hands your request to
+Claude Code, which does the work and sends back a short spoken summary the phone reads aloud. Speech-to-text
+and text-to-speech both run on the phone itself. Talking directly to a local language model instead of Claude
+Code's relay is an optional mode of the same widget (set a `BaseUrl` and `Model` in the agent's voice chat
+settings), not required for the relay to work.
+
+1. In the PhoneBox agent's settings, turn on voice chat and set `VoiceChat.RelayUrl` to the voice-relay
+   service's address (for example `http://127.0.0.1:8787`); the agent appends the path itself.
+2. Start the voice-relay service with Docker, following [voice-relay/README.md](voice-relay/README.md) — it
+   covers the config and `.env` files, the workspaces it's allowed to touch, and bringing it up with
+   `docker compose up -d --build`.
+3. On the phone, open the **Voice chat** widget and start talking.
+
 ## Reaching your server from anywhere
 
 My Claude Code runs on my own local server, not in the cloud. When I'm out, my phone connects to it through my own VPN.
