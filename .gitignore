@@ -44,6 +44,12 @@ Thumbs.db
 .local/
 config.json.bak
 
+# voice-relay local config/state (never commit secrets or local paths)
+voice-relay/config.json
+voice-relay/.env
+voice-relay/state/
+voice-relay/logs/
+
 # UI tests (tools/ui-tests)
 .ui-site/
 ui-test-report/

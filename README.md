@@ -23,7 +23,7 @@ PhoneBox already solves the first part well: it puts Claude Code's permission pr
 | Approve / deny | Done (upstream PhoneBox) | Answer Claude Code permission prompts from the phone |
 | Phone file fetch | Done (debug test build) | Claude Code lists and fetches files from folders you pick on the phone, during a conversation, through three MCP tools: `phone_list_files`, `phone_get_file`, `phone_recent_files`. A file outside the folders you picked still needs a tap to allow on the phone, even with Android's all-files permission turned on |
 | Notifications | Planned | Send mail alerts and job events from my server to the phone |
-| Voice conversation | Planned | Talk to Claude Code from the phone and hear the answer |
+| Voice conversation | Done (text path, debug test build) | A request typed into the phone's voice chat widget goes through the PhoneBox agent and the voice-relay service to a real Claude Code CLI (2.1.347), which edits files in the work folder; the phone shows an immediate reply, a result bubble and a one-line spoken summary, and a follow-up request resumes the same Claude session. The phone's microphone and speaker weren't tested for this build |
 
 <p align="center"><img src="docs/hannune/overview.svg" width="860" alt="Phone and local server connected over a private network: approve or deny, notifications, phone file fetch, voice conversation"></p>
 
@@ -33,11 +33,11 @@ The long-term goal is something closer to a real assistant: you talk, it works, 
 
 This is a debug test build, not a store release.
 
-Download: https://github.com/Hannune/phonebox/releases/download/v0.11.3/PhoneBox-hannune-0.11.3-debug.apk
+Download: https://github.com/Hannune/phonebox/releases/download/v0.13.5/PhoneBox-hannune-0.13.5-debug.apk
 
-sha256: ac40f1b450ef95fdba43dc55df9180bc1cb0b29f509d28ce355b75ba74ccf2ca
+sha256: 8ff1501d90c6039ee3a0a4ea934bca8b270fa83469edc0a31232bd852ed1548d
 
-<img src="docs/hannune/release-qr-v0.11.3.png" width="200" alt="QR code for the 0.11.3 debug APK download link">
+<img src="docs/hannune/release-qr-v0.13.5.png" width="200" alt="QR code for the 0.13.5 debug APK download link">
 
 1. Download the APK from the link above, or scan the QR code with the phone.
 2. If PhoneBox is already installed on the phone, installing this APK over it keeps your pairing and the folders
@@ -79,6 +79,19 @@ settings), not required for the relay to work.
    covers the config and `.env` files, the workspaces it's allowed to touch, and bringing it up with
    `docker compose up -d --build`.
 3. On the phone, open the **Voice chat** widget and start talking.
+
+This is what a round trip through **Have Claude handle it** mode looks like, tested with a typed request (the
+phone's microphone and speaker weren't part of this test):
+
+<img src="docs/hannune/voice-chat-request.png" width="420" alt="Voice chat widget in Have Claude handle it mode: a typed request to add a step to a file, an immediate AI reply Okay, I'm on it, and a result bubble marked DONE reporting the step was added">
+
+A follow-up question resumes the same Claude Code session:
+
+<img src="docs/hannune/voice-chat-followup.png" width="420" alt="Voice chat widget showing the immediate reply and result bubble for a follow-up question that reuses the same Claude Code session">
+
+Speech-to-text options, including an offline Whisper tiny model you can download on the phone:
+
+<img src="docs/hannune/voice-chat-settings.png" width="420" alt="Voice chat settings screen listing speech-to-text engines: the phone's built-in speech recognition, selected, and Whisper tiny, 74.1 MB, not downloaded">
 
 ## Reaching your server from anywhere
 

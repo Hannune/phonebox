@@ -111,7 +111,7 @@ test discovery (module-level config state would otherwise leak between files):
 
 ```bash
 cd voice-relay
-for f in test/test_*.py; do python3 "$f" || break; done
+for f in test/test_*.py; do PYTHONPATH=. python3 "$f" || break; done
 ```
 
 `test/fake_claude.py` tells the intake role apart from the worker role by whether
