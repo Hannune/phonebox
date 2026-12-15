@@ -36,13 +36,13 @@ class WhisperStt(
     override fun prepare(): Boolean {
         val model = VoiceModelStore.pathFor(activity, modelId)
         if (model == null || !model.exists()) {
-            VoiceSttFactoryError.lastReason = "모델을 먼저 내려받으세요"
+            VoiceSttFactoryError.lastReason = "Download the model first"
             return false
         }
         if (contextPtr != 0L) return true
         val ptr = WhisperLib.initContext(model.absolutePath)
         if (ptr == 0L) {
-            VoiceSttFactoryError.lastReason = "모델을 불러오지 못했습니다"
+            VoiceSttFactoryError.lastReason = "Could not load the model"
             return false
         }
         contextPtr = ptr
@@ -52,11 +52,11 @@ class WhisperStt(
     override fun start(sessionId: String) {
         executor.execute {
             if (!prepare()) {
-                callback(sessionId, "error", "", VoiceSttFactoryError.lastReason ?: "준비되지 않았습니다", id, 0L)
+                callback(sessionId, "error", "", VoiceSttFactoryError.lastReason ?: "Not ready", id, 0L)
                 return@execute
             }
             if (!granted()) {
-                callback(sessionId, "error", "", "마이크 권한이 없습니다", id, 0L)
+                callback(sessionId, "error", "", "Microphone permission was not granted", id, 0L)
                 return@execute
             }
             val r = try {
@@ -68,12 +68,12 @@ class WhisperStt(
                     maxOf(MIN_BUFFER_BYTES, AudioRecord.getMinBufferSize(SAMPLE_RATE_HZ, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)),
                 )
             } catch (e: SecurityException) {
-                callback(sessionId, "error", "", "마이크를 열지 못했습니다", id, 0L)
+                callback(sessionId, "error", "", "Could not open the microphone", id, 0L)
                 return@execute
             }
             if (r.state != AudioRecord.STATE_INITIALIZED) {
                 r.release()
-                callback(sessionId, "error", "", "마이크를 열지 못했습니다", id, 0L)
+                callback(sessionId, "error", "", "Could not open the microphone", id, 0L)
                 return@execute
             }
             activeSession = sessionId
@@ -121,13 +121,13 @@ class WhisperStt(
 
     override fun transcribeFile(sessionId: String, file: File): Boolean {
         if (!prepare()) {
-            callback(sessionId, "error", "", VoiceSttFactoryError.lastReason ?: "준비되지 않았습니다", id, 0L)
+            callback(sessionId, "error", "", VoiceSttFactoryError.lastReason ?: "Not ready", id, 0L)
             return false
         }
         val samples = try {
             readWavMono16k(file)
         } catch (e: IllegalArgumentException) {
-            callback(sessionId, "error", "", e.message ?: "WAV 파일을 읽지 못했습니다", id, 0L)
+            callback(sessionId, "error", "", e.message ?: "Could not read the WAV file", id, 0L)
             return false
         }
         executor.execute { transcribe(sessionId, samples, System.nanoTime()) }
@@ -137,7 +137,7 @@ class WhisperStt(
     private fun transcribe(sessionId: String, samples: FloatArray, startedAtNanos: Long) {
         val ptr = contextPtr
         if (ptr == 0L) {
-            callback(sessionId, "error", "", "준비되지 않았습니다", id, 0L)
+            callback(sessionId, "error", "", "Not ready", id, 0L)
             return
         }
         if (samples.isEmpty()) {
@@ -186,19 +186,19 @@ class WhisperStt(
          */
         fun readWavMono16k(file: File): FloatArray {
             RandomAccessFile(file, "r").use { raf ->
-                if (raf.length() < 44) throw IllegalArgumentException("WAV 파일이 너무 짧습니다")
+                if (raf.length() < 44) throw IllegalArgumentException("The WAV file is too short")
                 val header = ByteArray(44)
                 raf.readFully(header)
                 val bb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
                 val riff = String(header, 0, 4, Charsets.US_ASCII)
                 val wave = String(header, 8, 4, Charsets.US_ASCII)
-                if (riff != "RIFF" || wave != "WAVE") throw IllegalArgumentException("WAV 형식이 아닙니다")
+                if (riff != "RIFF" || wave != "WAVE") throw IllegalArgumentException("Not a WAV file")
                 val channels = bb.getShort(22).toInt()
                 val sampleRate = bb.getInt(24)
                 val bitsPerSample = bb.getShort(34).toInt()
-                if (sampleRate != SAMPLE_RATE_HZ) throw IllegalArgumentException("샘플레이트가 16000Hz 가 아닙니다: $sampleRate")
-                if (channels != 1) throw IllegalArgumentException("모노 WAV 만 지원합니다")
-                if (bitsPerSample != 16) throw IllegalArgumentException("16비트 PCM 만 지원합니다")
+                if (sampleRate != SAMPLE_RATE_HZ) throw IllegalArgumentException("Sample rate is not 16000Hz: $sampleRate")
+                if (channels != 1) throw IllegalArgumentException("Only mono WAV is supported")
+                if (bitsPerSample != 16) throw IllegalArgumentException("Only 16-bit PCM is supported")
                 val dataBytes = ByteArray((raf.length() - 44).toInt())
                 raf.readFully(dataBytes)
                 val samples = FloatArray(dataBytes.size / 2)

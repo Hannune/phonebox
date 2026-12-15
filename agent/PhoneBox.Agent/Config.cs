@@ -678,7 +678,7 @@ public sealed class VoiceChatConfig
     /// <summary>The model name to ask for.</summary>
     public string Model { get; set; } = "";
     /// <summary>The system prompt sent ahead of the conversation.</summary>
-    public string SystemPrompt { get; set; } = "한국어로 짧게, 두세 문장으로 답한다. 제목, 굵은 글씨, 목록, 이모지를 쓰지 않는다. 말하듯이 답한다.";
+    public string SystemPrompt { get; set; } = "Answer in two or three short sentences. No headings, bold text, lists, or emoji. Answer as if speaking out loud.";
     /// <summary>The reply's token budget.</summary>
     public int MaxTokens { get; set; } = 300;
     /// <summary>Seconds to wait for the LLM server to answer.</summary>

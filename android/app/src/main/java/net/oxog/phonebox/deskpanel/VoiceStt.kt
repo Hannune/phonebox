@@ -48,7 +48,7 @@ fun createSttEngine(context: Activity, id: String, callback: VoiceSttCallback): 
         "android_builtin" -> AndroidSpeechSttEngine(context, callback)
         "whisper_tiny", "whisper_base", "whisper_small", "whisper_large_v3_turbo_q5_0" -> WhisperStt(context, id, callback)
         else -> {
-            VoiceSttFactoryError.lastReason = "알 수 없는 받아쓰기 엔진: $id"
+            VoiceSttFactoryError.lastReason = "Unknown speech-to-text engine: $id"
             null
         }
     }
@@ -88,7 +88,7 @@ class AndroidSpeechSttEngine(
     fun onPermission(granted: Boolean) {
         val sessionId = waitingForPermission ?: return
         waitingForPermission = null
-        if (granted) begin(sessionId) else callback(sessionId, "error", "", "마이크 권한이 없습니다", id, 0L)
+        if (granted) begin(sessionId) else callback(sessionId, "error", "", "Microphone permission was not granted", id, 0L)
     }
 
     private fun granted() = Build.VERSION.SDK_INT < 23 ||
@@ -97,14 +97,14 @@ class AndroidSpeechSttEngine(
     private fun begin(sessionId: String) {
         if (recognizer != null) end()
         if (!SpeechRecognizer.isRecognitionAvailable(activity)) {
-            callback(sessionId, "error", "", "음성 인식을 쓸 수 없습니다", id, 0L)
+            callback(sessionId, "error", "", "Speech recognition is not available", id, 0L)
             return
         }
         val onDevice = Build.VERSION.SDK_INT >= 31
         val r = try {
             if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(activity) else SpeechRecognizer.createSpeechRecognizer(activity)
         } catch (_: UnsupportedOperationException) {
-            callback(sessionId, "error", "", "폰 안 음성 인식을 쓸 수 없습니다", id, 0L)
+            callback(sessionId, "error", "", "On-device speech recognition is not available", id, 0L)
             return
         }
         recognizer = r
@@ -118,7 +118,7 @@ class AndroidSpeechSttEngine(
             override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
                 if (activeSession == sessionId) end()
-                callback(sessionId, "error", "", "음성 인식 오류: $error", id, 0L)
+                callback(sessionId, "error", "", "Speech recognition error: $error", id, 0L)
             }
             override fun onResults(results: Bundle?) {
                 val ms = (System.nanoTime() - startedAt) / 1_000_000L
@@ -146,7 +146,7 @@ class AndroidSpeechSttEngine(
     override fun cancel(sessionId: String) { main.post { if (sessionId.isEmpty() || sessionId == activeSession) end() } }
 
     override fun transcribeFile(sessionId: String, file: File): Boolean {
-        callback(sessionId, "error", "", "폰 기본 음성 인식은 음성 파일을 넣어 시험할 수 없습니다", id, 0L)
+        callback(sessionId, "error", "", "The phone's built-in speech recognition cannot be fed a test audio file", id, 0L)
         return false
     }
 

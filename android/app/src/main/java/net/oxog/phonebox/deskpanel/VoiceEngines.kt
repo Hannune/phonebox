@@ -20,12 +20,12 @@ object VoiceEngines {
     )
 
     private val STT_ENTRIES = listOf(
-        Entry("android_builtin", "폰 기본 음성 인식", "android_speechrecognizer", needsDownload = false),
+        Entry("android_builtin", "Phone's built-in speech recognition", "android_speechrecognizer", needsDownload = false),
         Entry("whisper_tiny", "Whisper tiny", "whisper_cpp", needsDownload = true, modelIds = listOf("whisper_tiny")),
         Entry("whisper_base", "Whisper base", "whisper_cpp", needsDownload = true, modelIds = listOf("whisper_base")),
         Entry("whisper_small", "Whisper small", "whisper_cpp", needsDownload = true, modelIds = listOf("whisper_small")),
         Entry(
-            "whisper_large_v3_turbo_q5_0", "Whisper large-v3-turbo (압축판)", "whisper_cpp",
+            "whisper_large_v3_turbo_q5_0", "Whisper large-v3-turbo (compressed)", "whisper_cpp",
             needsDownload = true, modelIds = listOf("whisper_large_v3_turbo_q5_0"),
         ),
     )
@@ -35,9 +35,9 @@ object VoiceEngines {
     )
 
     private val TTS_ENTRIES_STATIC = listOf(
-        Entry("android_builtin", "폰 기본 읽어 주기", "android_tts", needsDownload = false),
+        Entry("android_builtin", "Phone's built-in text-to-speech", "android_tts", needsDownload = false),
         Entry("melotts_korean", "MeloTTS-Korean", "melotts", needsDownload = false,
-            available = false, unavailableReason = "폰에서 돌릴 공식 ONNX 변환본이 없습니다"),
+            available = false, unavailableReason = "No official ONNX conversion to run on the phone"),
     )
 
     /** The [VoiceModelStore] ids behind one widget-facing engine id, for download/delete/cancel bridge calls. */
@@ -57,7 +57,7 @@ object VoiceEngines {
         val supertonic2 = Entry(
             "supertonic2", "Supertonic 2", "supertonic2_onnx", needsDownload = true, modelIds = SUPERTONIC2_MODEL_IDS,
             available = Build.VERSION.SDK_INT >= 24,
-            unavailableReason = if (Build.VERSION.SDK_INT < 24) "Android 7.0 이상에서만 됩니다" else "",
+            unavailableReason = if (Build.VERSION.SDK_INT < 24) "Needs Android 7.0 or later" else "",
         )
         return listOf(TTS_ENTRIES_STATIC[0], supertonic2, TTS_ENTRIES_STATIC[1])
     }

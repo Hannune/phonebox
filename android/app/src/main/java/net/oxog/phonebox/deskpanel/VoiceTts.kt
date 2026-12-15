@@ -66,11 +66,11 @@ fun createTtsEngine(context: Context, id: String): VoiceTtsEngine? {
         "android_builtin" -> AndroidTtsEngine(context)
         "supertonic2" -> SupertonicTts(context)
         "melotts_korean" -> {
-            VoiceTtsFactoryError.lastReason = "폰에서 돌릴 공식 ONNX 변환본이 없습니다"
+            VoiceTtsFactoryError.lastReason = "No official ONNX conversion to run on the phone"
             null
         }
         else -> {
-            VoiceTtsFactoryError.lastReason = "알 수 없는 읽어 주기 엔진: $id"
+            VoiceTtsFactoryError.lastReason = "Unknown text-to-speech engine: $id"
             null
         }
     }
@@ -114,7 +114,7 @@ class AndroidTtsEngine(private val context: Context) : VoiceTtsEngine {
                 callback(utteranceId.orEmpty(), "done", "", id, 0L)
             }
             override fun onError(utteranceId: String?) {
-                callback(utteranceId.orEmpty(), "error", "읽어 주기 오류", id, 0L)
+                callback(utteranceId.orEmpty(), "error", "Text-to-speech error", id, 0L)
             }
         })
     }
@@ -122,18 +122,18 @@ class AndroidTtsEngine(private val context: Context) : VoiceTtsEngine {
     override fun speak(utteranceId: String, text: String) {
         val clean = clipText(text)
         if (clean.isEmpty()) {
-            callback(utteranceId, "error", "읽을 글자가 없습니다", id, 0L)
+            callback(utteranceId, "error", "There is no text to read", id, 0L)
             return
         }
         main.post {
             val engine = tts
             if (engine == null) {
-                callback(utteranceId, "error", "읽어 주기가 준비되지 않았습니다", id, 0L)
+                callback(utteranceId, "error", "Text-to-speech is not ready", id, 0L)
                 return@post
             }
             speakStartNanos = System.nanoTime()
             if (engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId) != TextToSpeech.SUCCESS) {
-                callback(utteranceId, "error", "읽어 주기를 시작하지 못했습니다", id, 0L)
+                callback(utteranceId, "error", "Could not start text-to-speech", id, 0L)
             }
         }
     }

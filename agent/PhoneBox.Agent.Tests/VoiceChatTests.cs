@@ -40,10 +40,10 @@ public sealed class VoiceChatTests : IDisposable
     };
 
     [Fact]
-    public async Task DisabledReturnsAHumanReadableKoreanError()
+    public async Task DisabledReturnsAHumanReadableError()
     {
         Configure(enabled: false);
-        var result = await Client().AskAsync("안녕", null, default);
+        var result = await Client().AskAsync("hello", null, default);
 
         Assert.Equal(403, result.Status);
         Assert.NotNull(result.Error);
@@ -51,10 +51,10 @@ public sealed class VoiceChatTests : IDisposable
     }
 
     [Fact]
-    public async Task EmptyBaseUrlAlsoReturnsAKoreanError()
+    public async Task EmptyBaseUrlAlsoReturnsAnError()
     {
         Configure(baseUrl: "");
-        var result = await Client().AskAsync("안녕", null, default);
+        var result = await Client().AskAsync("hello", null, default);
 
         Assert.Equal(400, result.Status);
         Assert.NotNull(result.Error);
@@ -70,10 +70,10 @@ public sealed class VoiceChatTests : IDisposable
         {
             captured = req;
             capturedBody = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
-            return Json(HttpStatusCode.OK, """{"choices":[{"message":{"content":"반가워요."}}]}""");
+            return Json(HttpStatusCode.OK, """{"choices":[{"message":{"content":"Nice to meet you."}}]}""");
         });
 
-        var result = await chat.AskAsync("안녕하세요", null, default);
+        var result = await chat.AskAsync("hi there", null, default);
 
         Assert.Equal(200, result.Status);
         Assert.Equal("http://127.0.0.1:8080/v1/chat/completions", captured!.RequestUri!.ToString());
@@ -88,23 +88,23 @@ public sealed class VoiceChatTests : IDisposable
     {
         Configure();
         var chat = Client((req, completion, ct) =>
-            Task.FromResult(Json(HttpStatusCode.OK, """{"choices":[{"message":{"content":"오늘은 맑습니다."}}]}""")));
+            Task.FromResult(Json(HttpStatusCode.OK, """{"choices":[{"message":{"content":"It's sunny today."}}]}""")));
 
-        var result = await chat.AskAsync("오늘 날씨 어때요?", null, default);
+        var result = await chat.AskAsync("What's the weather like today?", null, default);
 
         Assert.Equal(200, result.Status);
-        Assert.Equal("오늘은 맑습니다.", result.Reply);
+        Assert.Equal("It's sunny today.", result.Reply);
         Assert.Equal("gemma-test", result.Model);
         Assert.NotNull(result.ElapsedMs);
     }
 
     [Fact]
-    public async Task AConnectionFailureBecomesAKoreanErrorWithoutTheAddress()
+    public async Task AConnectionFailureBecomesAnErrorWithoutTheAddress()
     {
         Configure();
         var chat = Client((req, completion, ct) => throw new HttpRequestException("connection refused"));
 
-        var result = await chat.AskAsync("안녕", null, default);
+        var result = await chat.AskAsync("hello", null, default);
 
         Assert.Equal(502, result.Status);
         Assert.NotNull(result.Error);
@@ -114,13 +114,13 @@ public sealed class VoiceChatTests : IDisposable
     }
 
     [Fact]
-    public async Task ANonSuccessUpstreamStatusBecomesAKoreanErrorWithoutLeakingTheBody()
+    public async Task ANonSuccessUpstreamStatusBecomesAnErrorWithoutLeakingTheBody()
     {
         Configure();
         var chat = Client((req, completion, ct) =>
             Task.FromResult(Json(HttpStatusCode.InternalServerError, "{\"error\":\"PRIVATE UPSTREAM BODY\"}")));
 
-        var result = await chat.AskAsync("안녕", null, default);
+        var result = await chat.AskAsync("hello", null, default);
 
         Assert.Equal(502, result.Status);
         Assert.DoesNotContain("PRIVATE", result.Error ?? "");
@@ -135,7 +135,7 @@ public sealed class VoiceChatTests : IDisposable
         var chat = Client(async (req, completion, ct) =>
         {
             capturedBody = await req.Content!.ReadAsStringAsync(ct);
-            return Json(HttpStatusCode.OK, """{"choices":[{"message":{"content":"네."}}]}""");
+            return Json(HttpStatusCode.OK, """{"choices":[{"message":{"content":"Yes."}}]}""");
         });
         var history = new List<VoiceChatTurn>
         {
@@ -143,7 +143,7 @@ public sealed class VoiceChatTests : IDisposable
             new("user", "turn2"), new("assistant", "reply2"),
         };
 
-        await chat.AskAsync("방금 뭐라고 했지?", history, default);
+        await chat.AskAsync("What did you just say?", history, default);
 
         using var body = JsonDocument.Parse(capturedBody!);
         var messages = body.RootElement.GetProperty("messages").EnumerateArray().ToList();
@@ -151,7 +151,7 @@ public sealed class VoiceChatTests : IDisposable
         Assert.Equal(4, messages.Count);
         Assert.Equal("turn2", messages[1].GetProperty("content").GetString());
         Assert.Equal("reply2", messages[2].GetProperty("content").GetString());
-        Assert.Equal("방금 뭐라고 했지?", messages[3].GetProperty("content").GetString());
+        Assert.Equal("What did you just say?", messages[3].GetProperty("content").GetString());
     }
 
     [Fact]

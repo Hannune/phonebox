@@ -22,7 +22,7 @@ class VoiceTtsTest {
 
     @Test fun melottsKoreanIsUnavailableByDesign() {
         assertNull(createTtsEngine(context, "melotts_korean"))
-        assertEquals("폰에서 돌릴 공식 ONNX 변환본이 없습니다", VoiceTtsFactoryError.lastReason)
+        assertEquals("No official ONNX conversion to run on the phone", VoiceTtsFactoryError.lastReason)
     }
 
     @Test fun pickedEngineRoundTripsThroughPrefs() {
@@ -38,12 +38,12 @@ class VoiceTtsTest {
     }
 
     @Test fun textOverFourThousandCharsIsClipped() {
-        val long = "가".repeat(5000)
+        val long = "a".repeat(5000)
         val clipped = AndroidTtsEngine.clipText(long)
         assertEquals(4000, clipped.length)
     }
 
     @Test fun shortTextIsNotClipped() {
-        assertEquals("안녕하세요", AndroidTtsEngine.clipText("  안녕하세요  "))
+        assertEquals("hello there", AndroidTtsEngine.clipText("  hello there  "))
     }
 }

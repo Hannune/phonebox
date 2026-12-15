@@ -32,7 +32,7 @@ class VoiceEnginesTest {
         val json = JSONObject(VoiceEngines.toJson(context))
         val melotts = json.getJSONArray("tts").let { arr -> (0 until arr.length()).map { arr.getJSONObject(it) } }.first { it.getString("id") == "melotts_korean" }
         assertFalse(melotts.getBoolean("available"))
-        assertEquals("폰에서 돌릴 공식 ONNX 변환본이 없습니다", melotts.getString("unavailableReason"))
+        assertEquals("No official ONNX conversion to run on the phone", melotts.getString("unavailableReason"))
     }
 
     @Test
@@ -83,7 +83,7 @@ class VoiceEnginesApi23Test {
         val json = JSONObject(VoiceEngines.toJson(context))
         val supertonic2 = json.getJSONArray("tts").let { arr -> (0 until arr.length()).map { arr.getJSONObject(it) } }.first { it.getString("id") == "supertonic2" }
         assertFalse(supertonic2.getBoolean("available"))
-        assertEquals("Android 7.0 이상에서만 됩니다", supertonic2.getString("unavailableReason"))
+        assertEquals("Needs Android 7.0 or later", supertonic2.getString("unavailableReason"))
     }
 }
 

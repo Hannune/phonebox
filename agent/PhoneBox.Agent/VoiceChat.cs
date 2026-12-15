@@ -6,7 +6,7 @@ namespace PhoneBox.Agent;
 /// <summary>One earlier turn of the phone's conversation, as the phone remembers it: who said it and the text.</summary>
 public sealed record VoiceChatTurn(string Role, string Text);
 
-/// <summary>What the voice chat relay answers with. Error is a human-readable Korean sentence with no address or
+/// <summary>What the voice chat relay answers with. Error is a human-readable English sentence with no address or
 /// secret in it; the caller maps Status to the HTTP status. <paramref name="Outcome"/> is one of "ok", "rejected"
 /// (never reached the LLM server: bad input or not configured), "timeout", "connection_failed", "upstream_status"
 /// or "bad_answer" — for the agent's own voice chat log (see VoiceChatLog.cs), never sent to the phone.
@@ -33,9 +33,9 @@ public sealed class VoiceChat(ConfigStore config, ILogger<VoiceChat> log)
 
     private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false });
 
-    private const string NotConfigured = "음성 채팅이 설정되어 있지 않습니다.";
-    private const string CouldNotReach = "LLM 서버에 닿지 못했습니다.";
-    private const string BadAnswer = "LLM 서버가 알 수 없는 답을 돌려주었습니다.";
+    private const string NotConfigured = "Voice chat is not set up.";
+    private const string CouldNotReach = "Could not reach the LLM server.";
+    private const string BadAnswer = "The LLM server returned an answer we could not understand.";
 
     /// <summary>
     /// Sends the phone's newly recognized text, together with as much of its own conversation history as the
@@ -45,8 +45,8 @@ public sealed class VoiceChat(ConfigStore config, ILogger<VoiceChat> log)
     {
         var cfg = config.Get().VoiceChat;
         var spoken = (text ?? "").Trim();
-        if (spoken.Length == 0) return new(400, "할 말이 없습니다.", Model: cfg.Model);
-        if (spoken.Length > MaxTextChars) return new(413, "말이 너무 깁니다.", Model: cfg.Model);
+        if (spoken.Length == 0) return new(400, "There is nothing to say.", Model: cfg.Model);
+        if (spoken.Length > MaxTextChars) return new(413, "That is too long to say.", Model: cfg.Model);
 
         if (!cfg.Enabled) return new(403, NotConfigured, Model: cfg.Model);
         if (!Uri.TryCreate(cfg.BaseUrl.Trim(), UriKind.Absolute, out var baseUri) || baseUri.Scheme is not ("http" or "https"))

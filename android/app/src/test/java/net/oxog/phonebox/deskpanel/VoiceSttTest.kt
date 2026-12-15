@@ -30,7 +30,7 @@ class VoiceSttTest {
         val engine = AndroidSpeechSttEngine(activity) { _, kind, _, error, _, _ -> if (kind == "error") reported = error }
         val ok = engine.transcribeFile("1", File("/does/not/matter"))
         assertFalse(ok)
-        assertEquals("폰 기본 음성 인식은 음성 파일을 넣어 시험할 수 없습니다", reported)
+        assertEquals("The phone's built-in speech recognition cannot be fed a test audio file", reported)
     }
 
 }

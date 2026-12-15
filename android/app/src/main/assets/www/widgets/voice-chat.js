@@ -39,7 +39,9 @@ const RELAY_ACK_KEYS = new Set(['relay.ack.working', 'relay.ack.progress', 'rela
 const relayAckText = (key) => (RELAY_ACK_KEYS.has(key) ? tp(key) : null);
 
 // Fallback sentences for the sample-voice test, used only if `../voice-test/ko.json` cannot be fetched
-// (the real file, shipped at assets/voice-test/ko.json, is read first).
+// (the real file, shipped at assets/voice-test/ko.json, is read first). The text here is the Korean transcript
+// of the ko*.wav speech samples it mirrors, not phone UI text, so it stays Korean on purpose: see
+// android/app/src/main/assets/voice-test/README.md.
 const VOICE_TEST_FALLBACK = [
   { file: 'ko1.wav', text: '안녕하세요, 오늘 날씨 어때요?' },
   { file: 'ko2.wav', text: '김치찌개 끓이는 법 알려줘' },
@@ -380,7 +382,7 @@ W['voice-chat'] = {
         chatMs: 0,
         ttsFirstSoundMs: 0,
         totalMs: 0,
-        question: `[시험] ${entry.text}`,
+        question: `[test] ${entry.text}`,
         answer: answer || '',
         error: error || '',
       }));

@@ -105,7 +105,7 @@ object VoiceModelStore {
     ) {
         val info = modelInfo(id)
         if (info == null) {
-            onResult(id, false, "알 수 없는 모델: $id")
+            onResult(id, false, "Unknown model: $id")
             return
         }
         downloadFile(context, id, info.fileName, info.url, info.bytes, info.sha256, onProgress, onResult)
@@ -138,7 +138,7 @@ object VoiceModelStore {
                 connection.connect()
                 try {
                     if (connection.responseCode !in 200..299) {
-                        false to "내려받기 실패 (HTTP ${connection.responseCode})"
+                        false to "Download failed (HTTP ${connection.responseCode})"
                     } else {
                         connection.inputStream.use { input ->
                             storeStream(dir, fileName, input, expectedBytes, sha256, cancelled) { received, total ->
@@ -151,10 +151,10 @@ object VoiceModelStore {
                 }
             } catch (e: IOException) {
                 File(dir, "$fileName.part").delete()
-                false to (e.message ?: "내려받기 오류")
+                false to (e.message ?: "Download error")
             } catch (e: SecurityException) {
                 File(dir, "$fileName.part").delete()
-                false to (e.message ?: "내려받기 오류")
+                false to (e.message ?: "Download error")
             } finally {
                 cancelFlags.remove(id)
             }
@@ -182,15 +182,15 @@ object VoiceModelStore {
         part.outputStream().use { output -> copyWithProgress(input, output, digest, expectedBytes, cancelled, onProgress) }
         if (cancelled.get()) {
             part.delete()
-            return false to "취소됨"
+            return false to "canceled"
         }
         val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
         if (!actualHash.equals(sha256, ignoreCase = true)) {
             part.delete()
-            return false to "내려받은 파일의 sha256이 맞지 않습니다"
+            return false to "The downloaded file's sha256 does not match"
         }
         if (dest.exists()) dest.delete()
-        return if (part.renameTo(dest)) true to null else false to "파일을 저장하지 못했습니다"
+        return if (part.renameTo(dest)) true to null else false to "Could not save the file"
     }
 
     private fun copyWithProgress(
