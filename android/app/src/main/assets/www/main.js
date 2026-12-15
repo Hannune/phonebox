@@ -4596,7 +4596,10 @@ window.onAgentStream = (event, data) => {
   // the stream can send events before its first state (Program.cs sends the backlog first): an event that is only
   // new to this run would dispatch now and again when the replay delivers it — hold them until the state decides
   if (event === 'open') { streamOn = true; evPre = []; pollFails = 0; return; } // the agent answers: a later outage starts a fresh back-off
-  if (event === 'close') { streamOn = false; return; }
+  // A routine reconnect (the Wi-Fi stream rotates every minute, see AgentStream.kt's wifiRotateMs) starts the new
+  // connection from the agent's current seq, not from where this one left off — anything emitted in the gap between
+  // close and the next open would otherwise be lost for good, even though the panel stayed visible throughout.
+  if (event === 'close') { streamOn = false; if (evSeq != null) { evReplay = true; evReplaySince = evSeq; evGen++; } return; }
   let d;
   try { d = JSON.parse(data); } catch (_) { return; }
   if (event === 'state') { applyState(d); for (const e of evPre || []) evOffer(e); evPre = null; }

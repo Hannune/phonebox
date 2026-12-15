@@ -510,7 +510,10 @@ W['voice-chat'] = {
         }
         return h('div', 'vc-row vc-row-' + m.role, bubble);
       }));
-      msgList.scrollTop = msgList.scrollHeight;
+      // A push-driven update (no user gesture in the same tick) can read scrollHeight before the WebView's layout
+      // pass has grown it for the just-added bubble, leaving the newest message scrolled out of view. One rAF
+      // after the browser's own layout/paint makes scrollHeight current.
+      requestAnimationFrame(() => { msgList.scrollTop = msgList.scrollHeight; });
     }
 
     function logTurn(entry) {
@@ -885,6 +888,10 @@ W['voice-chat'] = {
       view = 'chat';
       settingsView.hidden = true;
       chatView.hidden = false;
+      // A push received while this tab was hidden scrolled against a zero-height container (display:none
+      // reports scrollHeight 0), so the scroll position never actually advanced. Now that the chat is visible
+      // again with its real layout, redo it so the latest message isn't left looking "lost" above the fold.
+      requestAnimationFrame(() => { msgList.scrollTop = msgList.scrollHeight; });
     });
 
     if (hasBridge()) refreshEngines();
