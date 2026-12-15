@@ -18,6 +18,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * speech workers share this: the model table below lists every file either one needs.
  */
 object VoiceModelStore {
+    /** [downloadFile]/[storeStream]'s error string for a cancelled download; callers compare against this
+     *  instead of the literal so the two sides can never drift apart. */
+    const val STATE_CANCELED = "canceled"
+
     data class ModelInfo(
         val id: String,
         val fileName: String,
@@ -182,7 +186,7 @@ object VoiceModelStore {
         part.outputStream().use { output -> copyWithProgress(input, output, digest, expectedBytes, cancelled, onProgress) }
         if (cancelled.get()) {
             part.delete()
-            return false to "canceled"
+            return false to STATE_CANCELED
         }
         val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
         if (!actualHash.equals(sha256, ignoreCase = true)) {

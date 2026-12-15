@@ -6,35 +6,35 @@ import org.junit.Test
 
 class VoiceChatRequestTest {
     @Test
-    fun onlyTheVoicechatPathIsAccepted() {
-        // postVoiceChat never takes a path from the phone (voice-chat.js's native('postVoiceChat', ...) has
-        // no path argument); VoiceChatRequest.PATH is what MainActivity always sends, and is itself this value.
-        assertTrue(VoiceChatRequest.PATH == "/api/voicechat")
+    fun onlyAnAllowedPathIsAccepted() {
+        assertTrue(VoiceChatRequest.accepted(1, VoiceChatRequest.PATH, "{\"text\":\"hi\"}", 40000))
+        assertTrue(VoiceChatRequest.accepted(1, VoiceChatRequest.RELAY_PATH, "{\"text\":\"hi\"}", 40000))
+        assertFalse(VoiceChatRequest.accepted(1, "/api/something-else", "{\"text\":\"hi\"}", 40000))
     }
 
     @Test
     fun requestIdMustBePositiveAndWithinRange() {
-        assertFalse(VoiceChatRequest.accepted(0, "{\"text\":\"hi\"}", 40000))
-        assertFalse(VoiceChatRequest.accepted(-1, "{\"text\":\"hi\"}", 40000))
-        assertTrue(VoiceChatRequest.accepted(1, "{\"text\":\"hi\"}", 40000))
-        assertFalse(VoiceChatRequest.accepted(VoiceChatRequest.MAX_REQUEST_ID + 1, "{\"text\":\"hi\"}", 40000))
+        assertFalse(VoiceChatRequest.accepted(0, VoiceChatRequest.PATH, "{\"text\":\"hi\"}", 40000))
+        assertFalse(VoiceChatRequest.accepted(-1, VoiceChatRequest.PATH, "{\"text\":\"hi\"}", 40000))
+        assertTrue(VoiceChatRequest.accepted(1, VoiceChatRequest.PATH, "{\"text\":\"hi\"}", 40000))
+        assertFalse(VoiceChatRequest.accepted(VoiceChatRequest.MAX_REQUEST_ID + 1, VoiceChatRequest.PATH, "{\"text\":\"hi\"}", 40000))
     }
 
     @Test
     fun aBodyOverTheLimitIsRejected() {
         val okBody = "{\"text\":\"" + "a".repeat(100) + "\"}"
-        assertTrue(VoiceChatRequest.accepted(1, okBody, 40000))
+        assertTrue(VoiceChatRequest.accepted(1, VoiceChatRequest.PATH, okBody, 40000))
         val tooLong = "{\"text\":\"" + "a".repeat(VoiceChatRequest.MAX_BODY_LENGTH) + "\"}"
-        assertFalse(VoiceChatRequest.accepted(1, tooLong, 40000))
-        assertFalse(VoiceChatRequest.accepted(1, "", 40000))
+        assertFalse(VoiceChatRequest.accepted(1, VoiceChatRequest.PATH, tooLong, 40000))
+        assertFalse(VoiceChatRequest.accepted(1, VoiceChatRequest.PATH, "", 40000))
     }
 
     @Test
     fun timeoutMustBeInTheAcceptedRange() {
-        assertFalse(VoiceChatRequest.accepted(1, "{}", 3999))
-        assertTrue(VoiceChatRequest.accepted(1, "{}", 4000))
-        assertTrue(VoiceChatRequest.accepted(1, "{}", 40000))
-        assertFalse(VoiceChatRequest.accepted(1, "{}", 40001))
+        assertFalse(VoiceChatRequest.accepted(1, VoiceChatRequest.PATH, "{}", 3999))
+        assertTrue(VoiceChatRequest.accepted(1, VoiceChatRequest.PATH, "{}", 4000))
+        assertTrue(VoiceChatRequest.accepted(1, VoiceChatRequest.PATH, "{}", 40000))
+        assertFalse(VoiceChatRequest.accepted(1, VoiceChatRequest.PATH, "{}", 40001))
     }
 
     @Test

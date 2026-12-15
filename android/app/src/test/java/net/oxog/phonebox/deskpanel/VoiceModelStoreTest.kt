@@ -57,6 +57,20 @@ class VoiceModelStoreTest {
         assertTrue(java.io.File(dir, "whatever.bin").exists())
     }
 
+    @Test fun cancellingADownloadReportsTheCanceledState() {
+        val dir = VoiceModelStore.baseDir(context)
+        val bytes = "a real model, pretend".toByteArray()
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(true)
+        val (ok, error) = VoiceModelStore.storeStream(
+            dir, "cancelled.bin", ByteArrayInputStream(bytes), bytes.size.toLong(), hash, cancelled,
+        )
+        assertFalse(ok)
+        assertEquals(VoiceModelStore.STATE_CANCELED, error)
+        assertFalse(java.io.File(dir, "cancelled.bin").exists())
+        assertFalse(java.io.File(dir, "cancelled.bin.part").exists())
+    }
+
     @Test fun downloadedBytesReadsThePartFileWhileDownloadingAndTheFullFileWhenDone() {
         val dir = VoiceModelStore.baseDir(context)
         val info = VoiceModelStore.MODELS.first { it.id == "whisper_tiny" }

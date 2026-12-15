@@ -67,14 +67,14 @@ class SupertonicTts(private val context: Context) : VoiceTtsEngine {
     private var styleDp: FloatArray? = null // flattened [1, 8, 16]
     private var audioTrack: AudioTrack? = null
 
-    /** Why [prepare] returned false, in Korean, for the settings screen. Empty once prepared. */
+    /** Why [prepare] returned false, for the settings screen. Empty once prepared. */
     fun lastPrepareError(): String = lastError
 
     override fun prepare(): Boolean {
         if (ready) return true
         val weightPaths = WEIGHT_MODEL_IDS.map { modelId ->
             VoiceModelStore.pathFor(context, modelId)?.takeIf { it.exists() }
-                ?: run { lastError = "모델을 먼저 내려받으세요: $modelId"; return false }
+                ?: run { lastError = "Download the model first: $modelId"; return false }
         }
         val auxDir = File(VoiceModelStore.baseDir(context), AUX_SUBDIR).apply { if (!exists()) mkdirs() }
         if (!ensureAuxFile(auxDir, UNICODE_INDEXER_FILE, UNICODE_INDEXER_URL, UNICODE_INDEXER_BYTES, UNICODE_INDEXER_SHA256)) return false
@@ -95,7 +95,7 @@ class SupertonicTts(private val context: Context) : VoiceTtsEngine {
             ready = true
             true
         } catch (e: Exception) {
-            lastError = "Supertonic 2 모델을 불러오지 못했습니다: ${e.message}"
+            lastError = "Could not load the Supertonic 2 model: ${e.message}"
             release()
             false
         }
@@ -109,19 +109,19 @@ class SupertonicTts(private val context: Context) : VoiceTtsEngine {
         var ok = false
         VoiceModelStore.downloadFile(context, "supertonic2-aux-$name", name, url, bytes, sha256, dir = dir,
             onProgress = { _, _, _ -> },
-            onResult = { _, success, error -> ok = success; if (!success) lastError = error ?: "내려받기 실패"; latch.countDown() })
+            onResult = { _, success, error -> ok = success; if (!success) lastError = error ?: "Download failed"; latch.countDown() })
         latch.await(DOWNLOAD_TIMEOUT_SEC, TimeUnit.SECONDS)
         return ok
     }
 
     override fun speak(utteranceId: String, text: String) {
         if (!ready) {
-            callback(utteranceId, "error", "Supertonic 2가 준비되지 않았습니다", id, 0L)
+            callback(utteranceId, "error", "Supertonic 2 is not ready", id, 0L)
             return
         }
         val clean = text.trim()
         if (clean.isEmpty()) {
-            callback(utteranceId, "error", "읽을 글자가 없습니다", id, 0L)
+            callback(utteranceId, "error", "There is no text to read", id, 0L)
             return
         }
         stopped = false
@@ -135,16 +135,16 @@ class SupertonicTts(private val context: Context) : VoiceTtsEngine {
                 playAndWaitUnlessStopped(wav)
                 if (!stopped) main.post { callback(utteranceId, "done", "", id, 0L) }
             } catch (e: Exception) {
-                if (!stopped) main.post { callback(utteranceId, "error", e.message ?: "Supertonic 2 합성 오류", id, 0L) }
+                if (!stopped) main.post { callback(utteranceId, "error", e.message ?: "Supertonic 2 synthesis error", id, 0L) }
             }
         }
     }
 
     private fun synthesize(text: String): FloatArray {
-        val indexer = unicodeIndexer ?: throw IllegalStateException("준비되지 않음")
-        val ttl = styleTtl ?: throw IllegalStateException("준비되지 않음")
-        val dp = styleDp ?: throw IllegalStateException("준비되지 않음")
-        val environment = env ?: throw IllegalStateException("준비되지 않음")
+        val indexer = unicodeIndexer ?: throw IllegalStateException("Not ready")
+        val ttl = styleTtl ?: throw IllegalStateException("Not ready")
+        val dp = styleDp ?: throw IllegalStateException("Not ready")
+        val environment = env ?: throw IllegalStateException("Not ready")
 
         val processed = preprocessText(text, LANG)
         val textIds = LongArray(processed.length) { i ->

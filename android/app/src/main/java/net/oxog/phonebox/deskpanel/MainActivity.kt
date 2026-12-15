@@ -1875,8 +1875,8 @@ class MainActivity : Activity(), SensorEventListener {
                     onResult = { _, downloadOk, error ->
                         if (!downloadOk) {
                             anyFailed.set(true)
-                            val state = if (error == "취소됨") "canceled" else "error"
-                            deliverVoiceModel(kind, id, state, perFileReceived.values.sum(), totalBytes, if (state == "error") (error ?: "내려받기 실패") else "")
+                            val state = if (error == VoiceModelStore.STATE_CANCELED) VoiceModelStore.STATE_CANCELED else "error"
+                            deliverVoiceModel(kind, id, state, perFileReceived.values.sum(), totalBytes, if (state == "error") (error ?: "Download failed") else "")
                         }
                         if (remaining.decrementAndGet() == 0 && !anyFailed.get()) {
                             deliverVoiceModel(kind, id, "done", totalBytes, totalBytes, "")
@@ -1908,11 +1908,11 @@ class MainActivity : Activity(), SensorEventListener {
             voiceExecutor.execute {
                 val engine = currentSttEngine()
                 if (engine == null) {
-                    deliverVoiceStt(sessionId.toString(), "error", "", VoiceSttFactoryError.lastReason ?: "알 수 없는 엔진", "", 0L)
+                    deliverVoiceStt(sessionId.toString(), "error", "", VoiceSttFactoryError.lastReason ?: "Unknown engine", "", 0L)
                     return@execute
                 }
                 if (!engine.prepare()) {
-                    deliverVoiceStt(sessionId.toString(), "error", "", VoiceSttFactoryError.lastReason ?: "준비되지 않았습니다", engine.id, 0L)
+                    deliverVoiceStt(sessionId.toString(), "error", "", VoiceSttFactoryError.lastReason ?: "Not ready", engine.id, 0L)
                     return@execute
                 }
                 engine.start(sessionId.toString())
@@ -1934,7 +1934,7 @@ class MainActivity : Activity(), SensorEventListener {
             voiceExecutor.execute {
                 val engine = currentSttEngine()
                 if (engine == null) {
-                    deliverVoiceStt(sessionId.toString(), "error", "", VoiceSttFactoryError.lastReason ?: "알 수 없는 엔진", "", 0L)
+                    deliverVoiceStt(sessionId.toString(), "error", "", VoiceSttFactoryError.lastReason ?: "Unknown engine", "", 0L)
                     return@execute
                 }
                 val copy = try {
@@ -1947,7 +1947,7 @@ class MainActivity : Activity(), SensorEventListener {
                     null
                 }
                 if (copy == null) {
-                    deliverVoiceStt(sessionId.toString(), "error", "", "시험용 음성 파일을 열지 못했습니다", engine.id, 0L)
+                    deliverVoiceStt(sessionId.toString(), "error", "", "Could not open the test audio file", engine.id, 0L)
                     return@execute
                 }
                 engine.transcribeFile(sessionId.toString(), copy)
@@ -1962,11 +1962,11 @@ class MainActivity : Activity(), SensorEventListener {
             voiceExecutor.execute {
                 val engine = currentTtsEngine()
                 if (engine == null) {
-                    deliverVoiceTts(utteranceId.toString(), "error", VoiceTtsFactoryError.lastReason ?: "알 수 없는 엔진", "", 0L)
+                    deliverVoiceTts(utteranceId.toString(), "error", VoiceTtsFactoryError.lastReason ?: "Unknown engine", "", 0L)
                     return@execute
                 }
                 if (!engine.prepare()) {
-                    deliverVoiceTts(utteranceId.toString(), "error", "읽어 주기를 준비하지 못했습니다", engine.id, 0L)
+                    deliverVoiceTts(utteranceId.toString(), "error", "Could not prepare text-to-speech", engine.id, 0L)
                     return@execute
                 }
                 engine.speak(utteranceId.toString(), text)
