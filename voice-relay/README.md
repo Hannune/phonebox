@@ -86,7 +86,7 @@ over the network, so the relay only needs to be reachable from the same machine 
 agent runs on.
 
 Also set `voiceChat.relayTimeoutSeconds` to `36` in the same agent `config.json`
-(default is 15s, too short): this relay can hold `/relay/say` open for up to 30
+(default is 15s, too short): this relay can hold `/relay/say` open for up to 25
 seconds waiting for a real answer, so the agent's own wait for the relay needs enough
 headroom past that.
 
@@ -109,7 +109,7 @@ Set `AGENT_SAY_URL` in `.env` to the agent's own `/api/voicechat/say` endpoint (
     immediately: `ack` (and `raw`, for "read that back") carries the one and only
     spoken answer.
   - Anything else starts a task (the intake call, then the worker Claude call) in the
-    background, and the request is held open for up to `RELAY_SAY_WAIT_SECONDS` (30s)
+    background, and the request is held open for up to `RELAY_SAY_WAIT_SECONDS` (25s)
     waiting for it to finish. If it finishes in time, `ack` carries the real answer
     directly, and nothing is pushed. If it's still running when the wait runs out,
     `ack` carries one fixed placeholder sentence ("Still working on it. I'll tell you

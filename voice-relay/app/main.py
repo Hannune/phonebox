@@ -37,7 +37,7 @@ _say_retry_task = None
 
 # How long /relay/say holds the HTTP response open waiting for the real answer
 # before falling back to a one-time spoken placeholder and finishing via push instead.
-RELAY_SAY_WAIT_SECONDS = 30
+RELAY_SAY_WAIT_SECONDS = 25
 
 STILL_WORKING_ACK = "Still working on it. I'll tell you when it's done."
 

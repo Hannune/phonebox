@@ -85,7 +85,7 @@ agent's `config.json` directly:
    ```
 
    The agent appends the rest of the path itself. `relayTimeoutSeconds` has to be raised from its default of
-   15 to 36, since the voice-relay can hold its response open for up to 30 seconds waiting for a real answer
+   15 to 36, since the voice-relay can hold its response open for up to 25 seconds waiting for a real answer
    before falling back to a placeholder — the agent's own wait needs headroom past that. Don't set
    `voiceChat.enabled` — that switch is for talking directly to a local language model instead, and turning it
    on adds an extra "Talk to {model} directly" button to the widget that isn't needed for the Claude relay. The
@@ -111,9 +111,9 @@ agent's `config.json` directly:
 
 This is what a round trip through **Have Claude handle it** mode looks like, tested with a request typed into
 the widget's text field (the phone's microphone and speaker weren't part of this test): the voice-relay holds
-the request open while Claude Code works, for up to 30 seconds, and the reply bubble marked **DONE** that comes
+the request open while Claude Code works, for up to 25 seconds, and the reply bubble marked **DONE** that comes
 back carries the real answer directly — nothing else is spoken or shown before that. If the task takes longer
-than 30 seconds, the phone instead hears one fixed "still working on it" sentence right away, and the real
+than 25 seconds, the phone instead hears one fixed "still working on it" sentence right away, and the real
 answer follows afterward as a single separate reply once it's ready — never both, and never neither.
 
 <img src="docs/hannune/voice-chat-followup.png" width="420" alt="Voice chat widget showing a Claude is working status line while a background task runs, replaced by a single AI reply bubble marked DONE describing the line that was added to the notes file, with the Settings, Have Claude handle it, Hold to talk and Clear chat buttons across the top">
