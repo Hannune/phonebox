@@ -23,7 +23,7 @@ PhoneBox already solves the first part well: it puts Claude Code's permission pr
 | Approve / deny | Done (upstream PhoneBox) | Answer Claude Code permission prompts from the phone |
 | Phone file fetch | Done (debug test build) | Claude Code lists and fetches files from folders you pick on the phone, during a conversation, through three MCP tools: `phone_list_files`, `phone_get_file`, `phone_recent_files`. A file outside the folders you picked still needs a tap to allow on the phone, even with Android's all-files permission turned on |
 | Notifications | Planned | Send mail alerts and job events from my server to the phone |
-| Voice conversation | Done (text path, debug test build) | A request typed into the phone's voice chat widget goes through the PhoneBox agent and the voice-relay service to a real Claude Code CLI (2.1.347), which edits files in the work folder; the phone shows an immediate reply, a result bubble and a one-line spoken summary, and a follow-up request resumes the same Claude session. The phone's microphone and speaker weren't tested for this build |
+| Voice conversation | Done (text path, debug test build) | A typed request goes through the PhoneBox agent and voice-relay to a real Claude Code CLI, which edits files and replies; a follow-up resumes the same session. Microphone and speaker weren't tested for this build |
 
 <p align="center"><img src="docs/hannune/overview.svg" width="860" alt="Phone and local server connected over a private network: approve or deny, notifications, phone file fetch, voice conversation"></p>
 
@@ -35,13 +35,14 @@ This is a debug test build, not a store release.
 
 Download: https://github.com/Hannune/phonebox/releases/download/v0.13.5/PhoneBox-hannune-0.13.5-debug.apk
 
-sha256: 8ff1501d90c6039ee3a0a4ea934bca8b270fa83469edc0a31232bd852ed1548d
+sha256: 164fc116e40dd3b6392517bc0ff67740faa4070d27f4a5dc406276f53e5204e5
 
 <img src="docs/hannune/release-qr-v0.13.5.png" width="200" alt="QR code for the 0.13.5 debug APK download link">
 
 1. Download the APK from the link above, or scan the QR code with the phone.
 2. If PhoneBox is already installed on the phone, installing this APK over it keeps your pairing and the folders
-   you already picked.
+   you already picked, as long as the installed app was signed with the same key as this build (tested going
+   from the public 0.11.3 release to this 0.13.5 build).
 3. Android's Play Protect can warn that the app isn't recognized, since it isn't distributed through the Play
    Store. Choose to install anyway (or "install without scanning" if that option is offered) to continue.
 4. Start the desktop agent on your computer first; the phone connects to it, not the other way around.
@@ -80,14 +81,14 @@ settings), not required for the relay to work.
    `docker compose up -d --build`.
 3. On the phone, open the **Voice chat** widget and start talking.
 
-This is what a round trip through **Have Claude handle it** mode looks like, tested with a typed request (the
-phone's microphone and speaker weren't part of this test):
+This is what a round trip through **Have Claude handle it** mode looks like, tested with a request typed into
+the widget's text field (the phone's microphone and speaker weren't part of this test):
 
-<img src="docs/hannune/voice-chat-request.png" width="420" alt="Voice chat widget in Have Claude handle it mode: a typed request to add a step to a file, an immediate AI reply Okay, I'm on it, and a result bubble marked DONE reporting the step was added">
+<img src="docs/hannune/voice-chat-request.png" width="420" alt="Voice chat widget with a typed request in the text field, asking to append a line to a notes file in a project folder">
 
-A follow-up question resumes the same Claude Code session:
+A follow-up request in the same session gets an immediate reply and a result bubble together:
 
-<img src="docs/hannune/voice-chat-followup.png" width="420" alt="Voice chat widget showing the immediate reply and result bubble for a follow-up question that reuses the same Claude Code session">
+<img src="docs/hannune/voice-chat-followup.png" width="420" alt="Voice chat widget showing the immediate reply Working on it, and a result bubble marked DONE describing the line that was added to the notes file">
 
 Speech-to-text options, including an offline Whisper tiny model you can download on the phone:
 
