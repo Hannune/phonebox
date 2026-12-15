@@ -1,0 +1,38 @@
+name: voice-relay
+
+services:
+  voice-relay:
+    build: .
+    image: voice-relay:latest
+    container_name: ${RELAY_CONTAINER_NAME:-voice-relay}
+    restart: unless-stopped
+    user: "${RELAY_UID:-1000}:${RELAY_GID:-1000}"
+    # host networking is the simplest way to let this reach the PhoneBox agent at
+    # 127.0.0.1:<its port> on the same machine; use ports: instead if you don't need
+    # that and prefer an isolated network.
+    network_mode: host
+    environment:
+      TZ: ${TZ:-UTC}
+      HOME: /home/relay
+      RELAY_PORT: ${RELAY_PORT:-8787}
+      AGENT_SAY_URL: ${AGENT_SAY_URL:-http://127.0.0.1:8765/api/voicechat/say}
+      INTAKE_WORKSPACE: ${INTAKE_WORKSPACE:-/workspaces}
+      RELAY_WORKER_TIMEOUT_SECONDS: ${RELAY_WORKER_TIMEOUT_SECONDS:-1800}
+      RELAY_WEBHOOK_URL: ${RELAY_WEBHOOK_URL:-}
+      RELAY_CONFIG_FILE: /app/config.json
+      RELAY_STATE_DIR: /data/state
+      RELAY_LOG_DIR: /data/logs
+    volumes:
+      # Claude Code's own login/session files, shared with the host so the container
+      # doesn't need its own separate login. Set these to absolute paths in .env
+      # (docker compose does not expand "~").
+      - ${CLAUDE_HOME_DIR}:/home/relay/.claude
+      - ${CLAUDE_JSON_FILE}:/home/relay/.claude.json
+      # Your own workspaces — the folders listed in config.json, mounted at the same
+      # absolute path the container will cd into.
+      - ${WORKSPACES_HOST_DIR}:${INTAKE_WORKSPACE:-/workspaces}
+      # This relay's own state (tasks, pending question, say queue) and logs.
+      - ${STATE_HOST_DIR:-./state}:/data/state
+      - ${LOGS_HOST_DIR:-./logs}:/data/logs
+      # Your own config.json (copy config.example.json and edit it first).
+      - ./config.json:/app/config.json:ro

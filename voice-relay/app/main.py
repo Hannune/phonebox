@@ -1,0 +1,347 @@
+import asyncio
+import datetime
+import os
+import re
+import uuid
+
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+from . import branch_detect
+from . import config
+from . import state
+from . import claude_runner
+from . import agent_client
+from . import notify
+from . import question_detect
+from .logging_util import log_event
+
+app = FastAPI()
+
+
+class RelaySayBody(BaseModel):
+    text: str
+    sttEngine: str | None = None
+    ttsEngine: str | None = None
+    phoneTs: str | None = None
+
+
+class TestSayBody(BaseModel):
+    say: str
+    raw: str = ""
+    kind: str = "done"
+    taskId: str = "test"
+
+
+_say_retry_task = None
+
+ACK_WORKING = ("Okay, I'm on it.", "relay.ack.working")
+ACK_QUESTION = ("Got it, following up on that.", "relay.ack.question")
+
+
+def _log_background_task_exception(stage: str, task_id: str, task: asyncio.Task) -> None:
+    """A fire-and-forget task's exception would otherwise only show up as "Task
+    exception was never retrieved" on stderr, with nobody watching. This logs it, and
+    also notifies (in its own task, since a done callback can't await)."""
+    exc = task.exception() if not task.cancelled() else None
+    if exc is None:
+        return
+    log_event(
+        "background_task_exception",
+        stage=stage,
+        taskId=task_id,
+        error=repr(exc),
+    )
+    if task_id:
+        # So a progress check on this taskId reports a problem instead of quietly
+        # staying "running" forever.
+        state.append_task_event(task_id, "error", note=f"{stage} aborted with exception: {exc!r}")
+
+    async def _notify_then_log():
+        try:
+            await notify.handle_pipeline_failure(task_id, stage, repr(exc))
+        except Exception as notify_exc:  # the notify itself failing should still be logged
+            log_event(
+                "background_task_exception_notify_failed",
+                stage=stage,
+                taskId=task_id,
+                error=repr(notify_exc),
+            )
+
+    asyncio.create_task(_notify_then_log())
+
+
+def _spawn_guarded(coro, stage: str, task_id: str = "") -> asyncio.Task:
+    """asyncio.create_task, fire-and-forget, but with a done callback guaranteeing a
+    failure gets logged and notified instead of disappearing silently."""
+    task = asyncio.create_task(coro)
+    task.add_done_callback(lambda t: _log_background_task_exception(stage, task_id, t))
+    return task
+
+
+@app.on_event("startup")
+async def on_startup():
+    global _say_retry_task
+    interrupted = state.mark_running_tasks_interrupted()
+    log_event("startup", interrupted_count=len(interrupted), interrupted=interrupted)
+    for ev in interrupted:
+        await agent_client.push_say(
+            say="The task I was running got interrupted when the server restarted. Please say it again.",
+            raw="",
+            kind="error",
+            task_id=ev.get("taskId", ""),
+        )
+    # The say queue survives a restart in its state file, so the retry loop needs to
+    # start running again too.
+    _say_retry_task = _spawn_guarded(agent_client.retry_loop(), stage="say_retry_loop")
+
+
+@app.get("/healthz")
+async def healthz():
+    return {"ok": True}
+
+
+@app.post("/relay/test-say")
+async def relay_test_say(body: TestSayBody):
+    status_code, response_text = await agent_client.push_say(
+        say=body.say, raw=body.raw, kind=body.kind, task_id=body.taskId
+    )
+    return {"pushed": True, "agent_status_code": status_code, "agent_response": response_text}
+
+
+def _speakable_workspace(workspace: str) -> str:
+    """A short, speakable name for the workspace, rather than reading a whole path
+    aloud."""
+    if not workspace:
+        return "that task"
+    normalized = workspace.rstrip("/")
+    label = config.WORKSPACE_LABELS.get(normalized)
+    if label:
+        return label
+    return os.path.basename(normalized) or "that task"
+
+
+def _progress_answer() -> str:
+    latest = state.latest_task_event()
+    if latest is None:
+        return "There's no task running yet."
+    status = latest.get("status")
+    workspace = _speakable_workspace(latest.get("workspace", ""))
+    if status == "running":
+        return f"Still working on {workspace}."
+    if status == "done":
+        return f"The {workspace} task is done."
+    if status == "question":
+        return f"I have a follow-up question about {workspace}: {latest.get('say', '')}"
+    if status == "error":
+        return f"Something went wrong with {workspace}."
+    if status == "interrupted":
+        return f"The {workspace} task got interrupted. Please say it again."
+    return f"The {workspace} task status is {status}."
+
+
+def _raw_answer() -> str:
+    events = state.read_all_task_events()
+    for ev in reversed(events):
+        if ev.get("raw"):
+            return ev["raw"]
+    return "There's nothing to read back yet."
+
+
+_SPOKEN_LINE_RE = re.compile(r"^\s*SPOKEN:\s*(.+)$", re.IGNORECASE)
+
+
+def _extract_spoken(raw_text: str) -> str:
+    """Pulls the "SPOKEN: ..." line the worker was asked to end with. If there's more
+    than one, the last one wins (the final answer). If there's none, falls back to the
+    first couple of sentences of the raw text."""
+    spoken = None
+    for line in (raw_text or "").splitlines():
+        m = _SPOKEN_LINE_RE.match(line)
+        if m:
+            spoken = m.group(1).strip()
+    if spoken:
+        return spoken
+    sentences = question_detect.split_sentences(raw_text)
+    return " ".join(sentences[:2]) or "Done, but I have nothing to say about it."
+
+
+@app.post("/relay/say")
+async def relay_say(body: RelaySayBody):
+    task_id = str(uuid.uuid4())
+    phone_ts = body.phoneTs or datetime.datetime.now().isoformat()
+    log_event(
+        "phone_text_received",
+        taskId=task_id,
+        text=body.text,
+        sttEngine=body.sttEngine,
+        ttsEngine=body.ttsEngine,
+        phoneTs=phone_ts,
+    )
+
+    pending = state.read_pending_question()
+    branch, reason = branch_detect.detect(body.text, has_pending_question=bool(pending))
+    log_event("branch_detect", taskId=task_id, branch=branch, reason=reason)
+
+    if branch == "progress":
+        answer = _progress_answer()
+        log_event("relay_say_progress_answer", taskId=task_id, answer=answer)
+        return {"ack": answer, "ackKey": "relay.ack.progress", "taskId": task_id}
+
+    if branch == "raw":
+        answer = _raw_answer()
+        log_event("relay_say_raw_answer", taskId=task_id, answer=answer)
+        return {"ack": answer, "ackKey": "relay.ack.raw", "taskId": task_id, "raw": answer}
+
+    # branch == "task"
+    ack_text, ack_key = ACK_QUESTION if pending else ACK_WORKING
+    state.append_task_event(task_id, "running", text=body.text)
+    _spawn_guarded(_run_task_pipeline(task_id, body.text), stage="run_task_pipeline", task_id=task_id)
+    return {"ack": ack_text, "ackKey": ack_key, "taskId": task_id}
+
+
+async def _run_task_pipeline(task_id: str, text: str):
+    pending = state.read_pending_question()
+    decision = await claude_runner.call_intake_claude(text, pending, task_id=task_id)
+    log_event("intake_decision", taskId=task_id, decision=decision, pendingQuestion=pending)
+
+    if pending and decision.get("answeredPending"):
+        state.clear_pending_question()
+
+    if decision.get("error") == "auth":
+        state.append_task_event(task_id, "error", note="intake auth error")
+        await notify.handle_auth_error(task_id, decision.get("raw", ""))
+        await agent_client.push_say(
+            say="The intake Claude's login looks like it expired.",
+            raw=decision.get("raw", ""),
+            kind="error",
+            task_id=task_id,
+        )
+        return
+
+    if decision.get("error"):
+        state.append_task_event(task_id, "error", note=decision.get("error"))
+        await agent_client.push_say(
+            say="Something went wrong while figuring out which task this was.",
+            raw=str(decision),
+            kind="error",
+            task_id=task_id,
+        )
+        return
+
+    ask_boss = decision.get("askBoss")
+    if ask_boss:
+        state.append_task_event(
+            task_id, "question", workspace=decision.get("workspace", ""), say=ask_boss
+        )
+        state.set_pending_question(
+            task_id=task_id,
+            workspace=decision.get("workspace", ""),
+            session_id="",
+            say=ask_boss,
+            source="intake_askboss",
+            original_text=text,
+        )
+        await agent_client.push_say(say=ask_boss, raw=ask_boss, kind="question", task_id=task_id)
+        return
+
+    workspace = decision.get("workspace")
+    prompt = decision.get("prompt", text)
+    action = decision.get("action")
+    resume_session_id = decision.get("sessionId") if action == "continue" else None
+
+    if resume_session_id:
+        known_ids = {s.get("sessionId") for s in state.read_voice_sessions()}
+        if resume_session_id not in known_ids:
+            log_event(
+                "worker_resume_rejected",
+                taskId=task_id,
+                sessionId=resume_session_id,
+                workspace=workspace,
+                reason="not_in_voice_sessions_list",
+            )
+            state.append_task_event(
+                task_id,
+                "error",
+                workspace=workspace,
+                note="resume session not in voice-sessions list",
+                sessionId=resume_session_id,
+            )
+            await agent_client.push_say(
+                say="I couldn't find that chat, so I didn't continue it.",
+                raw=f"sessionId {resume_session_id} is not in the voice-sessions list",
+                kind="error",
+                task_id=task_id,
+            )
+            return
+
+    result = await claude_runner.call_worker_claude(
+        workspace, prompt, resume_session_id, task_id=task_id
+    )
+
+    if result.get("auth_error"):
+        state.append_task_event(task_id, "error", workspace=workspace, note="worker auth error")
+        await notify.handle_auth_error(task_id, result.get("raw", ""))
+        await agent_client.push_say(
+            say="The worker Claude's login looks like it expired.",
+            raw=result.get("raw", ""),
+            kind="error",
+            task_id=task_id,
+        )
+        return
+
+    if result.get("timed_out"):
+        await agent_client.push_say(
+            say="This is taking a while. I'll let you know when it's done.",
+            raw="",
+            kind="progress",
+            task_id=task_id,
+        )
+        return
+
+    if not result.get("ok"):
+        state.append_task_event(
+            task_id, "error", workspace=workspace, note="worker failed", raw=result.get("raw", "")
+        )
+        await agent_client.push_say(
+            say="Something went wrong while working on this.",
+            raw=result.get("raw", ""),
+            kind="error",
+            task_id=task_id,
+        )
+        return
+
+    # Only mark it resumable once the worker call actually succeeded.
+    state.upsert_voice_session(workspace, result["sessionId"], prompt)
+
+    raw_text = result.get("raw", "")
+    summary = _extract_spoken(raw_text)
+
+    is_question, question_evidence = question_detect.looks_like_question(summary)
+    log_event(
+        "question_detect",
+        taskId=task_id,
+        isQuestion=is_question,
+        evidence=question_evidence,
+    )
+    kind = "question" if is_question else "done"
+    status = "question" if is_question else "done"
+
+    state.append_task_event(
+        task_id,
+        status,
+        workspace=workspace,
+        sessionId=result["sessionId"],
+        raw=raw_text,
+        say=summary,
+        questionEvidence=question_evidence,
+    )
+    if is_question:
+        state.set_pending_question(
+            task_id=task_id,
+            workspace=workspace,
+            session_id=result["sessionId"],
+            say=raw_text,
+            source="worker_question",
+        )
+    await agent_client.push_say(say=summary, raw=raw_text, kind=kind, task_id=task_id)

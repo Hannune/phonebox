@@ -1,0 +1,151 @@
+# voice-relay
+
+A small relay server that lets you talk to Claude Code from your phone, through the
+PhoneBox app and agent in this repository, and hear the result read back to you.
+
+The phone's speech-to-text transcript is sent here. This relay decides which of your
+local coding workspaces the request is about (using a short-lived Claude call with no
+tools, called the "intake" call), hands the actual work to a second Claude call in
+that workspace (the "worker" call, with normal file tools), and pushes a short spoken
+summary back to the PhoneBox agent, which the phone reads aloud.
+
+There is no local language model in this version: all decisions are made either by
+plain pattern matching or by calling Claude Code itself.
+
+## What you need
+
+- [Claude Code](https://docs.claude.com/claude-code) installed and logged in on the
+  machine that will run this relay (your `~/.claude` and `~/.claude.json` are mounted
+  into the container so it can reuse that login).
+- Docker and Docker Compose.
+- The PhoneBox agent (`agent/`) running on the same machine, with its voice chat relay
+  URL pointed at this service (see "Phone/agent setup" below).
+
+## Setup
+
+1. Copy the example files and edit them:
+
+   ```bash
+   cd voice-relay
+   cp config.example.json config.json
+   cp .env.example .env
+   ```
+
+2. In `config.json`, list the folders you want to be able to say things like "in my
+   app, add a login page" about. Each entry needs an absolute path (as seen *inside
+   the container*, see below) and a short spoken label:
+
+   ```json
+   {
+     "workspaces": [
+       { "path": "/workspaces/my-app", "label": "my app" }
+     ]
+   }
+   ```
+
+   The optional `progressPatterns`, `newRequestPatterns`, `rawWithWordPatterns`,
+   `rawWithoutWordPatterns` and `questionSuffixes` keys let you override the built-in
+   phrase lists used to detect progress checks, "read that back to me" requests, and
+   follow-up questions — see `app/branch_detect.py` and `app/question_detect.py` for
+   the defaults they replace.
+
+3. In `.env`, set `WORKSPACES_HOST_DIR` to the folder on your host machine that
+   contains the workspaces above (it gets mounted at `INTAKE_WORKSPACE`, e.g.
+   `/workspaces`, so the paths in `config.json` must live under there). Set
+   `CLAUDE_HOME_DIR` and `CLAUDE_JSON_FILE` to your real `~/.claude` and
+   `~/.claude.json` (absolute paths — compose does not expand `~`). Set `RELAY_UID` /
+   `RELAY_GID` to your own user's ids so mounted files aren't written as root.
+
+4. Build and start it:
+
+   ```bash
+   docker compose up -d --build
+   curl http://127.0.0.1:8787/healthz
+   ```
+
+## Phone / agent setup
+
+In the PhoneBox agent's settings, set the voice chat relay URL
+(`VoiceChatConfig.RelayUrl`) to this service's address, e.g. `http://127.0.0.1:8787`
+(the agent appends `/relay/say` itself — see `agent/PhoneBox.Agent/VoiceChatRelay.cs`).
+This address is loopback-only by design: the agent never exposes it to the phone or
+over the network, so the relay only needs to be reachable from the same machine the
+agent runs on.
+
+Set `AGENT_SAY_URL` in `.env` to the agent's own `/api/voicechat/say` endpoint (default
+`http://127.0.0.1:8765/api/voicechat/say`, 8765 being the agent's own default port).
+
+## Endpoints
+
+- `GET /healthz` — `{"ok": true}`.
+- `POST /relay/say` — the main endpoint. Body: `{"text": "...", "sttEngine": "...",
+  "ttsEngine": "...", "phoneTs": "..."}` (only `text` is required). Response:
+  `{"ack": "<English sentence to speak now>", "ackKey": "<i18n key, e.g.
+  relay.ack.working>", "taskId": "<uuid>", "raw": "<only present for the "read that
+  back" branch>"}`.
+  - A short request ("how's it going?", "read that back to me") is answered
+    immediately in `ack`/`raw`.
+  - Anything else starts a task in the background and replies right away with a fixed
+    acknowledgement; the actual result is pushed later to the agent's
+    `/api/voicechat/say` (see `AGENT_SAY_URL`) once the worker Claude call finishes.
+- `POST /relay/test-say` — pushes a `say` directly to the agent without running the
+  pipeline, for testing that leg in isolation. Body: `{"say": "...", "raw": "...",
+  "kind": "done", "taskId": "test"}`.
+
+## How a result becomes speech
+
+The worker Claude call's prompt ends with an instruction (see
+`SPOKEN_INSTRUCTION` in `app/claude_runner.py`) asking it to end its reply with a line
+starting with `SPOKEN:` followed by one or two short, plain-English sentences meant to
+be heard, not read. The relay extracts that line (the last one, if there's more than
+one) and sends it as the spoken summary; everything else in the reply is kept as `raw`
+for later display, but never read aloud. If the worker didn't include a `SPOKEN:` line,
+the relay falls back to the first couple of sentences of its reply.
+
+## Testing
+
+Unit tests use only the standard library's `unittest` and a fake `claude` executable
+(`test/fake_claude.py`) that never calls the real CLI. Each test file sets its own
+environment variables at import time, so run them one at a time rather than through
+test discovery (module-level config state would otherwise leak between files):
+
+```bash
+cd voice-relay
+for f in test/test_*.py; do python3 "$f" || break; done
+```
+
+`test/fake_claude.py` tells the intake role apart from the worker role by whether
+`--allowedTools` contains `"Write"` (only the worker call gets file tools). Point
+`CLAUDE_BIN` at it and set `FAKE_INTAKE_RESPONSE_FILE` / `FAKE_WORKER_RESPONSE_FILE` to
+JSON/text files with the responses you want it to return, and `FAKE_CLAUDE_LOG` to a
+file it should append each call's arguments and prompt to.
+
+## Test isolation
+
+Setting `VOICE_RELAY_TEST=1` makes the relay refuse to start (`app/config.py` calls
+`sys.exit(1)` at import time) if `RELAY_STATE_DIR` is the same as, or inside,
+`RELAY_PROD_STATE_DIR`. This exists so a test run can never resume a real, billable
+voice session by accident. Before calling the real Claude CLI, the relay also checks
+that the production state directory's path string never ended up inside the intake or
+worker prompt (`app/claude_runner.py`'s `_check_prompt_for_prod_leak`); if it has, the
+call is skipped and logged instead of made.
+
+A resumed session (`action: "continue"` from the intake decision) is only honored if
+its `sessionId` is already in `state/voice-sessions.json` — a session is only added
+there once a worker call for it has actually succeeded, so a typo'd or stale id is
+rejected rather than resumed.
+
+## Limitations
+
+- No local language model and no cloud LLM beyond Claude Code itself — the immediate
+  acknowledgement is always one of a handful of fixed English sentences, and the
+  spoken summary comes entirely from the worker Claude's own `SPOKEN:` line.
+- The phrase-detection rules (progress checks, "read that back", follow-up questions)
+  are plain regular expressions tuned for English. They won't recognize other
+  languages or phrasings not in `config.json`'s pattern lists.
+- Everything runs as a single process with file-based state (JSON/JSONL under
+  `RELAY_STATE_DIR`); there's no database and no support for multiple relay instances
+  sharing state.
+- The intake Claude call gets no file tools at all (`--allowedTools ""`), so it can
+  only decide between the workspaces listed in `config.json` — it can't discover new
+  ones by looking at the filesystem.

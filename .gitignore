@@ -5,6 +5,7 @@ obj/
 *.user
 
 # Android / Gradle
+.gradle-container-home/
 android/.gradle/
 android/build/
 android/app/build/

@@ -1,0 +1,49 @@
+{
+  "workspaces": [
+    {
+      "path": "/home/you/projects/my-app",
+      "label": "my app"
+    },
+    {
+      "path": "/home/you/projects/notes",
+      "label": "notes"
+    }
+  ],
+  "progressPatterns": [
+    "how's it going",
+    "how far (did you get|are you)",
+    "what's the progress",
+    "are you done",
+    "is it done",
+    "did you finish",
+    "still working on it",
+    "any update"
+  ],
+  "newRequestPatterns": [
+    "\\bmake\\b",
+    "\\bbuild\\b",
+    "\\bcreate\\b",
+    "\\bfix\\b",
+    "\\breport\\b",
+    "\\band then\\b",
+    "\\balso\\b"
+  ],
+  "rawWithWordPatterns": [
+    "\\b(original|raw)\\b.{0,20}\\b(read|show|say)\\b",
+    "\\b(read|show|say)\\b.{0,20}\\b(original|raw)\\b"
+  ],
+  "rawWithoutWordPatterns": [
+    "^read that back( to me)?[.!]?$",
+    "^say that again[.!]?$",
+    "^repeat that[.!]?$"
+  ],
+  "questionSuffixes": [
+    "should i",
+    "do you want me to",
+    "which one",
+    "which one would you like",
+    "is that okay",
+    "let me know which",
+    "want me to"
+  ]
+}
