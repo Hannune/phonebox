@@ -16,11 +16,15 @@ named by environment variables:
   worker role.
 - FAKE_CLAUDE_LOG: a file to append one JSON line to per call ({ts, role, argv,
   prompt}), so a test can check what was actually called.
+- FAKE_WORKER_SLEEP_SECONDS: if set, the worker role sleeps this long before
+  responding, so a test can exercise what happens when the relay's wait for an
+  answer runs out.
 """
 import datetime
 import json
 import os
 import sys
+import time
 
 
 def _append_log(role: str, argv: list[str], prompt: str) -> None:
@@ -64,6 +68,9 @@ def main() -> int:
                 decision = json.load(f)
         result_text = json.dumps(decision)
     else:
+        sleep_seconds = os.environ.get("FAKE_WORKER_SLEEP_SECONDS")
+        if sleep_seconds:
+            time.sleep(float(sleep_seconds))
         resp_path = os.environ.get("FAKE_WORKER_RESPONSE_FILE")
         result_text = "This is a fake worker result.\nSPOKEN: Done, nothing to report."
         if resp_path and os.path.exists(resp_path):

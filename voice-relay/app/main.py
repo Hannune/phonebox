@@ -4,7 +4,7 @@ import os
 import re
 import uuid
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from pydantic import BaseModel
 
 from . import branch_detect
@@ -35,11 +35,79 @@ class TestSayBody(BaseModel):
 
 _say_retry_task = None
 
-ACK_WORKING = "Okay, I'm on it."
-ACK_QUESTION = "Got it, following up on that."
+# How long /relay/say holds the HTTP response open waiting for the real answer
+# before falling back to a one-time spoken placeholder and finishing via push instead.
+RELAY_SAY_WAIT_SECONDS = 30
+
+STILL_WORKING_ACK = "Still working on it. I'll tell you when it's done."
 
 
-def _log_background_task_exception(stage: str, task_id: str, task: asyncio.Task) -> None:
+def _new_pending_entry() -> dict:
+    """One of these is created per "task" branch call, and threaded through the
+    background pipeline so whichever side (the still-open HTTP request, or the
+    pipeline finishing later) gets to the answer first delivers it exactly once."""
+    return {
+        "future": asyncio.get_event_loop().create_future(),
+        "lock": asyncio.Lock(),
+        "claimed": False,
+    }
+
+
+async def _deliver_answer(task_id: str, entry: dict | None, say: str, raw: str, kind: str):
+    """The single place every exit point of the task pipeline funnels its answer
+    through. If /relay/say is still waiting on entry["future"], that request
+    delivers the answer as its response. Otherwise (timed out, or there's no entry at
+    all, e.g. an exception outside the pipeline), it goes out via push instead -
+    exactly one of the two, never both."""
+    if entry is None:
+        await agent_client.push_say(say=say, raw=raw, kind=kind, task_id=task_id)
+        return
+    async with entry["lock"]:
+        if entry["claimed"]:
+            await agent_client.push_say(say=say, raw=raw, kind=kind, task_id=task_id)
+            return
+        entry["claimed"] = True
+        entry["future"].set_result({"say": say, "raw": raw, "kind": kind})
+
+
+async def _wait_for_answer(task_id: str, entry: dict, request: Request) -> str:
+    """Waits up to RELAY_SAY_WAIT_SECONDS for the pipeline to deliver an answer. If it
+    doesn't show up in time, claims the response for a fixed placeholder sentence
+    instead and lets the pipeline push the real answer once it's ready."""
+    try:
+        result = await asyncio.wait_for(asyncio.shield(entry["future"]), timeout=RELAY_SAY_WAIT_SECONDS)
+        timed_out = False
+    except asyncio.TimeoutError:
+        async with entry["lock"]:
+            if entry["claimed"]:
+                # The pipeline finished at (almost) the same moment the wait timed
+                # out. Prefer delivering the real answer here over losing it.
+                result = entry["future"].result()
+                timed_out = False
+            else:
+                entry["claimed"] = True
+                result = None
+                timed_out = True
+
+    if await request.is_disconnected():
+        log_event("relay_say_client_disconnected", taskId=task_id, timed_out=timed_out)
+        if not timed_out:
+            # The answer was about to be the HTTP response, but nobody's there to
+            # read it anymore, so push it instead.
+            await agent_client.push_say(
+                say=result["say"], raw=result["raw"], kind=result["kind"], task_id=task_id
+            )
+        return ""
+
+    if timed_out:
+        log_event("relay_say_timed_out_ack", taskId=task_id)
+        return STILL_WORKING_ACK
+    return result["say"]
+
+
+def _log_background_task_exception(
+    stage: str, task_id: str, task: asyncio.Task, entry: dict | None = None
+) -> None:
     """A fire-and-forget task's exception would otherwise only show up as "Task
     exception was never retrieved" on stderr, with nobody watching. This logs it, and
     also notifies (in its own task, since a done callback can't await)."""
@@ -70,11 +138,12 @@ def _log_background_task_exception(stage: str, task_id: str, task: asyncio.Task)
         if task_id:
             # Without this, a crash here means the phone never hears anything back.
             try:
-                await agent_client.push_say(
+                await _deliver_answer(
+                    task_id,
+                    entry,
                     say="Something went wrong while working on this.",
                     raw=f"{stage} aborted with exception: {exc!r}",
                     kind="error",
-                    task_id=task_id,
                 )
             except Exception as push_exc:
                 log_event(
@@ -87,11 +156,11 @@ def _log_background_task_exception(stage: str, task_id: str, task: asyncio.Task)
     asyncio.create_task(_notify_then_log())
 
 
-def _spawn_guarded(coro, stage: str, task_id: str = "") -> asyncio.Task:
+def _spawn_guarded(coro, stage: str, task_id: str = "", entry: dict | None = None) -> asyncio.Task:
     """asyncio.create_task, fire-and-forget, but with a done callback guaranteeing a
     failure gets logged and notified instead of disappearing silently."""
     task = asyncio.create_task(coro)
-    task.add_done_callback(lambda t: _log_background_task_exception(stage, task_id, t))
+    task.add_done_callback(lambda t: _log_background_task_exception(stage, task_id, t, entry))
     return task
 
 
@@ -183,7 +252,7 @@ def _extract_spoken(raw_text: str) -> str:
 
 
 @app.post("/relay/say")
-async def relay_say(body: RelaySayBody):
+async def relay_say(body: RelaySayBody, request: Request):
     task_id = str(uuid.uuid4())
     phone_ts = body.phoneTs or datetime.datetime.now().isoformat()
     log_event(
@@ -209,16 +278,19 @@ async def relay_say(body: RelaySayBody):
         log_event("relay_say_raw_answer", taskId=task_id, answer=answer)
         return {"ack": answer, "taskId": task_id, "raw": answer}
 
-    # branch == "task": the real answer only comes later via push_say, so ackKey
-    # tells a new app to show a "working" indicator instead of speaking/showing this
-    # ack text. An old app that doesn't know the key still speaks it as before.
-    ack_text = ACK_QUESTION if pending else ACK_WORKING
+    # branch == "task": hold the response open until the pipeline has an answer, or
+    # until RELAY_SAY_WAIT_SECONDS runs out and a placeholder sentence is sent
+    # instead, with the real answer following later via push.
     state.append_task_event(task_id, "running", text=body.text)
-    _spawn_guarded(_run_task_pipeline(task_id, body.text), stage="run_task_pipeline", task_id=task_id)
-    return {"ack": ack_text, "ackKey": "relay.ack.none", "taskId": task_id}
+    entry = _new_pending_entry()
+    _spawn_guarded(
+        _run_task_pipeline(task_id, body.text, entry), stage="run_task_pipeline", task_id=task_id, entry=entry
+    )
+    answer = await _wait_for_answer(task_id, entry, request)
+    return {"ack": answer, "taskId": task_id}
 
 
-async def _run_task_pipeline(task_id: str, text: str):
+async def _run_task_pipeline(task_id: str, text: str, entry: dict):
     pending = state.read_pending_question()
     decision = await claude_runner.call_intake_claude(text, pending, task_id=task_id)
     log_event("intake_decision", taskId=task_id, decision=decision, pendingQuestion=pending)
@@ -229,21 +301,23 @@ async def _run_task_pipeline(task_id: str, text: str):
     if decision.get("error") == "auth":
         state.append_task_event(task_id, "error", note="intake auth error")
         await notify.handle_auth_error(task_id, decision.get("raw", ""))
-        await agent_client.push_say(
+        await _deliver_answer(
+            task_id,
+            entry,
             say="The intake Claude's login looks like it expired.",
             raw=decision.get("raw", ""),
             kind="error",
-            task_id=task_id,
         )
         return
 
     if decision.get("error"):
         state.append_task_event(task_id, "error", note=decision.get("error"))
-        await agent_client.push_say(
+        await _deliver_answer(
+            task_id,
+            entry,
             say="Something went wrong while figuring out which task this was.",
             raw=str(decision),
             kind="error",
-            task_id=task_id,
         )
         return
 
@@ -260,7 +334,7 @@ async def _run_task_pipeline(task_id: str, text: str):
             source="intake_askboss",
             original_text=text,
         )
-        await agent_client.push_say(say=ask_boss, raw=ask_boss, kind="question", task_id=task_id)
+        await _deliver_answer(task_id, entry, say=ask_boss, raw=ask_boss, kind="question")
         return
 
     workspace = decision.get("workspace")
@@ -285,11 +359,12 @@ async def _run_task_pipeline(task_id: str, text: str):
                 note="resume session not in voice-sessions list",
                 sessionId=resume_session_id,
             )
-            await agent_client.push_say(
+            await _deliver_answer(
+                task_id,
+                entry,
                 say="I couldn't find that chat, so I didn't continue it.",
                 raw=f"sessionId {resume_session_id} is not in the voice-sessions list",
                 kind="error",
-                task_id=task_id,
             )
             return
 
@@ -300,20 +375,22 @@ async def _run_task_pipeline(task_id: str, text: str):
     if result.get("auth_error"):
         state.append_task_event(task_id, "error", workspace=workspace, note="worker auth error")
         await notify.handle_auth_error(task_id, result.get("raw", ""))
-        await agent_client.push_say(
+        await _deliver_answer(
+            task_id,
+            entry,
             say="The worker Claude's login looks like it expired.",
             raw=result.get("raw", ""),
             kind="error",
-            task_id=task_id,
         )
         return
 
     if result.get("timed_out"):
-        await agent_client.push_say(
+        await _deliver_answer(
+            task_id,
+            entry,
             say="This is taking a while. I'll let you know when it's done.",
             raw="",
             kind="progress",
-            task_id=task_id,
         )
         return
 
@@ -321,11 +398,12 @@ async def _run_task_pipeline(task_id: str, text: str):
         state.append_task_event(
             task_id, "error", workspace=workspace, note="worker failed", raw=result.get("raw", "")
         )
-        await agent_client.push_say(
+        await _deliver_answer(
+            task_id,
+            entry,
             say="Something went wrong while working on this.",
             raw=result.get("raw", ""),
             kind="error",
-            task_id=task_id,
         )
         return
 
@@ -362,4 +440,4 @@ async def _run_task_pipeline(task_id: str, text: str):
             say=raw_text,
             source="worker_question",
         )
-    await agent_client.push_say(say=summary, raw=raw_text, kind=kind, task_id=task_id)
+    await _deliver_answer(task_id, entry, say=summary, raw=raw_text, kind=kind)

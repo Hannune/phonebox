@@ -85,6 +85,15 @@ This address is loopback-only by design: the agent never exposes it to the phone
 over the network, so the relay only needs to be reachable from the same machine the
 agent runs on.
 
+Also set `voiceChat.relayTimeoutSeconds` to `36` in the same agent `config.json`
+(default is 15s, too short): this relay can hold `/relay/say` open for up to 30
+seconds waiting for a real answer, so the agent's own wait for the relay needs enough
+headroom past that.
+
+```json
+"voiceChat": { "relayUrl": "http://127.0.0.1:8787", "relayTimeoutSeconds": 36 }
+```
+
 Set `AGENT_SAY_URL` in `.env` to the agent's own `/api/voicechat/say` endpoint (default
 `http://127.0.0.1:8765/api/voicechat/say`, 8765 being the agent's own default port).
 
@@ -93,20 +102,23 @@ Set `AGENT_SAY_URL` in `.env` to the agent's own `/api/voicechat/say` endpoint (
 - `GET /healthz` — `{"ok": true}`.
 - `POST /relay/say` — the main endpoint. Body: `{"text": "...", "sttEngine": "...",
   "ttsEngine": "...", "phoneTs": "..."}` (only `text` is required). Response:
-  `{"ack": "<English sentence>", "ackKey": "<i18n key, present only for the
-  background-task case>", "taskId": "<uuid>", "raw": "<only present for the "read that
-  back" branch>"}`.
+  `{"ack": "<English sentence>", "taskId": "<uuid>", "raw": "<only present for the
+  "read that back" branch>"}`. There is never an `ackKey` — the phone always just
+  speaks `ack` as-is, so there's exactly one spoken answer per utterance either way:
   - A short request ("how's it going?", "read that back to me") is answered
     immediately: `ack` (and `raw`, for "read that back") carries the one and only
-    spoken answer, and there's no `ackKey`.
-  - Anything else starts a task in the background. `ack` carries a fixed
-    acknowledgement sentence and `ackKey` is set to `relay.ack.none`: a client that
-    recognizes this key should show a "working" indicator instead of speaking or
-    displaying `ack` as an answer, so the phone hears exactly one spoken answer per
-    utterance — the one pushed later to the agent's `/api/voicechat/say` (see
-    `AGENT_SAY_URL`) once the worker Claude call finishes. A client that doesn't
-    recognize `relay.ack.none` falls back to speaking the `ack` sentence, so it still
-    hears something right away, just at the cost of an extra "Okay, I'm on it."
+    spoken answer.
+  - Anything else starts a task (the intake call, then the worker Claude call) in the
+    background, and the request is held open for up to `RELAY_SAY_WAIT_SECONDS` (30s)
+    waiting for it to finish. If it finishes in time, `ack` carries the real answer
+    directly, and nothing is pushed. If it's still running when the wait runs out,
+    `ack` carries one fixed placeholder sentence ("Still working on it. I'll tell you
+    when it's done.") instead, and the real answer is pushed exactly once, later, to
+    the agent's `/api/voicechat/say` (see `AGENT_SAY_URL`) once the task finishes. The
+    two delivery paths (the still-open response, and the later push) are mutually
+    exclusive for a given `taskId` — whichever one the answer goes out through, the
+    other one never also fires, even if the wait times out at (almost) the same
+    moment the task finishes.
 - `POST /relay/test-say` — pushes a `say` directly to the agent without running the
   pipeline, for testing that leg in isolation. Body: `{"say": "...", "raw": "...",
   "kind": "done", "taskId": "test"}`.
@@ -156,9 +168,10 @@ rejected rather than resumed.
 
 ## Limitations
 
-- No local language model and no cloud LLM beyond Claude Code itself — the immediate
-  acknowledgement is always one of a handful of fixed English sentences, and the
-  spoken summary comes entirely from the worker Claude's own `SPOKEN:` line.
+- No local language model and no cloud LLM beyond Claude Code itself — the one
+  placeholder sentence used when a task runs past the wait is fixed English text, and
+  the spoken summary otherwise comes entirely from the worker Claude's own `SPOKEN:`
+  line.
 - The phrase-detection rules (progress checks, "read that back", follow-up questions)
   are plain regular expressions tuned for English. They won't recognize other
   languages or phrasings not in `config.json`'s pattern lists.

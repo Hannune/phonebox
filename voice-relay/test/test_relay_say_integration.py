@@ -6,7 +6,6 @@ whose failure is expected and harmless (the say queue just keeps the item queued
 import json
 import os
 import tempfile
-import time
 import unittest
 
 _tmp_dir = tempfile.mkdtemp(prefix="voice-relay-itest-")
@@ -46,28 +45,24 @@ from app import state  # noqa: E402
 
 
 class RelaySayTaskBranchTest(unittest.TestCase):
-    def test_task_branch_runs_the_pipeline(self):
+    def test_task_branch_waits_and_returns_the_real_answer(self):
+        # fake_claude answers almost instantly, well inside the 30s wait, so the
+        # answer comes back directly as the ack - no ackKey, and nothing pushed.
         with TestClient(app) as client:
             resp = client.post("/relay/say", json={"text": "please add a login page"})
             self.assertEqual(resp.status_code, 200)
             body = resp.json()
-            self.assertEqual(body["ack"], "Okay, I'm on it.")
-            self.assertEqual(body["ackKey"], "relay.ack.none")
+            self.assertEqual(body["ack"], "All done, tests pass.")
+            self.assertNotIn("ackKey", body)
             self.assertTrue(body["taskId"])
 
-            # the pipeline runs as a background task; give it a moment to finish
-            deadline = time.monotonic() + 10
-            events = []
-            while time.monotonic() < deadline:
-                events = [
-                    ev for ev in state.read_all_task_events() if ev["taskId"] == body["taskId"]
-                ]
-                if any(ev["status"] == "done" for ev in events):
-                    break
-                time.sleep(0.1)
+            events = [ev for ev in state.read_all_task_events() if ev["taskId"] == body["taskId"]]
             self.assertTrue(any(ev["status"] == "done" for ev in events), events)
             done_event = next(ev for ev in events if ev["status"] == "done")
             self.assertEqual(done_event["say"], "All done, tests pass.")
+
+            # the answer went out as the HTTP response, never as a push
+            self.assertEqual(state.read_say_queue(), [])
 
     def test_progress_branch_has_no_ack_key(self):
         with TestClient(app) as client:
