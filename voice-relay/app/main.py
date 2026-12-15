@@ -35,8 +35,8 @@ class TestSayBody(BaseModel):
 
 _say_retry_task = None
 
-ACK_WORKING = ("Okay, I'm on it.", "relay.ack.working")
-ACK_QUESTION = ("Got it, following up on that.", "relay.ack.question")
+ACK_WORKING = "Okay, I'm on it."
+ACK_QUESTION = "Got it, following up on that."
 
 
 def _log_background_task_exception(stage: str, task_id: str, task: asyncio.Task) -> None:
@@ -67,6 +67,22 @@ def _log_background_task_exception(stage: str, task_id: str, task: asyncio.Task)
                 taskId=task_id,
                 error=repr(notify_exc),
             )
+        if task_id:
+            # Without this, a crash here means the phone never hears anything back.
+            try:
+                await agent_client.push_say(
+                    say="Something went wrong while working on this.",
+                    raw=f"{stage} aborted with exception: {exc!r}",
+                    kind="error",
+                    task_id=task_id,
+                )
+            except Exception as push_exc:
+                log_event(
+                    "background_task_exception_push_say_failed",
+                    stage=stage,
+                    taskId=task_id,
+                    error=repr(push_exc),
+                )
 
     asyncio.create_task(_notify_then_log())
 
@@ -186,18 +202,20 @@ async def relay_say(body: RelaySayBody):
     if branch == "progress":
         answer = _progress_answer()
         log_event("relay_say_progress_answer", taskId=task_id, answer=answer)
-        return {"ack": answer, "ackKey": "relay.ack.progress", "taskId": task_id}
+        return {"ack": answer, "taskId": task_id}
 
     if branch == "raw":
         answer = _raw_answer()
         log_event("relay_say_raw_answer", taskId=task_id, answer=answer)
-        return {"ack": answer, "ackKey": "relay.ack.raw", "taskId": task_id, "raw": answer}
+        return {"ack": answer, "taskId": task_id, "raw": answer}
 
-    # branch == "task"
-    ack_text, ack_key = ACK_QUESTION if pending else ACK_WORKING
+    # branch == "task": the real answer only comes later via push_say, so ackKey
+    # tells a new app to show a "working" indicator instead of speaking/showing this
+    # ack text. An old app that doesn't know the key still speaks it as before.
+    ack_text = ACK_QUESTION if pending else ACK_WORKING
     state.append_task_event(task_id, "running", text=body.text)
     _spawn_guarded(_run_task_pipeline(task_id, body.text), stage="run_task_pipeline", task_id=task_id)
-    return {"ack": ack_text, "ackKey": ack_key, "taskId": task_id}
+    return {"ack": ack_text, "ackKey": "relay.ack.none", "taskId": task_id}
 
 
 async def _run_task_pipeline(task_id: str, text: str):

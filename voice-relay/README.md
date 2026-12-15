@@ -93,14 +93,20 @@ Set `AGENT_SAY_URL` in `.env` to the agent's own `/api/voicechat/say` endpoint (
 - `GET /healthz` — `{"ok": true}`.
 - `POST /relay/say` — the main endpoint. Body: `{"text": "...", "sttEngine": "...",
   "ttsEngine": "...", "phoneTs": "..."}` (only `text` is required). Response:
-  `{"ack": "<English sentence to speak now>", "ackKey": "<i18n key, e.g.
-  relay.ack.working>", "taskId": "<uuid>", "raw": "<only present for the "read that
+  `{"ack": "<English sentence>", "ackKey": "<i18n key, present only for the
+  background-task case>", "taskId": "<uuid>", "raw": "<only present for the "read that
   back" branch>"}`.
   - A short request ("how's it going?", "read that back to me") is answered
-    immediately in `ack`/`raw`.
-  - Anything else starts a task in the background and replies right away with a fixed
-    acknowledgement; the actual result is pushed later to the agent's
-    `/api/voicechat/say` (see `AGENT_SAY_URL`) once the worker Claude call finishes.
+    immediately: `ack` (and `raw`, for "read that back") carries the one and only
+    spoken answer, and there's no `ackKey`.
+  - Anything else starts a task in the background. `ack` carries a fixed
+    acknowledgement sentence and `ackKey` is set to `relay.ack.none`: a client that
+    recognizes this key should show a "working" indicator instead of speaking or
+    displaying `ack` as an answer, so the phone hears exactly one spoken answer per
+    utterance — the one pushed later to the agent's `/api/voicechat/say` (see
+    `AGENT_SAY_URL`) once the worker Claude call finishes. A client that doesn't
+    recognize `relay.ack.none` falls back to speaking the `ack` sentence, so it still
+    hears something right away, just at the cost of an extra "Okay, I'm on it."
 - `POST /relay/test-say` — pushes a `say` directly to the agent without running the
   pipeline, for testing that leg in isolation. Body: `{"say": "...", "raw": "...",
   "kind": "done", "taskId": "test"}`.

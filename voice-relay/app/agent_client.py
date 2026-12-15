@@ -92,6 +92,10 @@ async def push_say(say: str, raw: str, kind: str, task_id: str):
     """Writes the say to the queue file first, then tries to deliver it once right
     away. If that attempt doesn't reach it, retry_loop keeps trying until the agent
     accepts it."""
+    if not say:
+        # The agent rejects an empty say with 400, which would otherwise make this
+        # delivery disappear silently instead of just sounding unhelpful.
+        say = "Done, but I have nothing to say about it."
     say_id = state.enqueue_say(say, raw, kind, task_id)
     results = await _drain_queue()
     if say_id in results:

@@ -51,7 +51,8 @@ class RelaySayTaskBranchTest(unittest.TestCase):
             resp = client.post("/relay/say", json={"text": "please add a login page"})
             self.assertEqual(resp.status_code, 200)
             body = resp.json()
-            self.assertEqual(body["ackKey"], "relay.ack.working")
+            self.assertEqual(body["ack"], "Okay, I'm on it.")
+            self.assertEqual(body["ackKey"], "relay.ack.none")
             self.assertTrue(body["taskId"])
 
             # the pipeline runs as a background task; give it a moment to finish
@@ -67,6 +68,20 @@ class RelaySayTaskBranchTest(unittest.TestCase):
             self.assertTrue(any(ev["status"] == "done" for ev in events), events)
             done_event = next(ev for ev in events if ev["status"] == "done")
             self.assertEqual(done_event["say"], "All done, tests pass.")
+
+    def test_progress_branch_has_no_ack_key(self):
+        with TestClient(app) as client:
+            resp = client.post("/relay/say", json={"text": "how's it going"})
+            self.assertEqual(resp.status_code, 200)
+            body = resp.json()
+            self.assertNotIn("ackKey", body)
+
+    def test_raw_branch_has_no_ack_key(self):
+        with TestClient(app) as client:
+            resp = client.post("/relay/say", json={"text": "read that back"})
+            self.assertEqual(resp.status_code, 200)
+            body = resp.json()
+            self.assertNotIn("ackKey", body)
 
     def test_healthz(self):
         with TestClient(app) as client:
