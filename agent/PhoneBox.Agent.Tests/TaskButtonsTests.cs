@@ -21,13 +21,13 @@ public sealed class TaskButtonsTests : IDisposable
     public void AddUpdateAndDeleteAButton()
     {
         var buttons = New();
-        var added = buttons.Add("테스트", "테스트해", "/tmp/ws");
-        Assert.Contains(buttons.List(), b => b.Id == added.Id && b.Name == "테스트");
+        var added = buttons.Add("Test", "Run the test", "/tmp/ws");
+        Assert.Contains(buttons.List(), b => b.Id == added.Id && b.Name == "Test");
 
-        var updated = buttons.Update(added.Id, "테스트2", "테스트2해", "/tmp/ws2");
+        var updated = buttons.Update(added.Id, "Test 2", "Run the test 2", "/tmp/ws2");
         Assert.NotNull(updated);
-        Assert.Equal("테스트2", updated!.Name);
-        Assert.Equal("테스트2해", updated.Prompt);
+        Assert.Equal("Test 2", updated!.Name);
+        Assert.Equal("Run the test 2", updated.Prompt);
         Assert.Equal("/tmp/ws2", updated.Workspace);
 
         Assert.Null(buttons.Delete(added.Id));
@@ -46,7 +46,7 @@ public sealed class TaskButtonsTests : IDisposable
     public void RunningTheSameButtonTwiceFailsTheSecondTime()
     {
         var buttons = New();
-        var id = buttons.Add("한 번만", "한 번만 해", "/tmp/ws").Id;
+        var id = buttons.Add("Run once", "Run once", "/tmp/ws").Id;
 
         Assert.Null(buttons.TryLock(id, out var first));
         Assert.True(first!.Running);
@@ -60,7 +60,7 @@ public sealed class TaskButtonsTests : IDisposable
     public void DeletingARunningButtonFails()
     {
         var buttons = New();
-        var id = buttons.Add("도는 중", "도는 중 해", "/tmp/ws").Id;
+        var id = buttons.Add("Still running", "Still running", "/tmp/ws").Id;
         buttons.TryLock(id, out _);
 
         Assert.Equal("running", buttons.Delete(id));
@@ -71,7 +71,7 @@ public sealed class TaskButtonsTests : IDisposable
     public void AnAnswerComingBackUnlocksTheButtonByItsTaskKey()
     {
         var buttons = New();
-        var id = buttons.Add("답 오면 풀림", "답 오면 풀림 해", "/tmp/ws").Id;
+        var id = buttons.Add("Unlocks on answer", "Unlocks on answer", "/tmp/ws").Id;
         buttons.TryLock(id, out _);
 
         buttons.UnlockByTaskKey("task:" + id);
@@ -83,7 +83,7 @@ public sealed class TaskButtonsTests : IDisposable
     public void AnUnknownOrMissingTaskKeyIsIgnored()
     {
         var buttons = New();
-        var id = buttons.Add("무시", "무시해", "/tmp/ws").Id;
+        var id = buttons.Add("Ignore", "Ignore this", "/tmp/ws").Id;
         buttons.TryLock(id, out _);
 
         buttons.UnlockByTaskKey(null);
@@ -96,7 +96,7 @@ public sealed class TaskButtonsTests : IDisposable
     [Fact]
     public void AStaleLockIsFreedWhenTheStoreLoadsAgain()
     {
-        var id = New().Add("오래된 잠금", "오래된 잠금 해", "/tmp/ws").Id;
+        var id = New().Add("Stale lock", "Stale lock", "/tmp/ws").Id;
         New().TryLock(id, out _);
 
         // Simulate a lock that started well before TaskButtons.StaleLockAge: rewrite the saved file's startedAtMs.

@@ -4,11 +4,11 @@ import { workspaceLabel, crumbsFor, fetchWorkspaceChildren } from './folder-pick
 
 // POST /api/chat only ever returns an ack; the real reply arrives later over the "chat.say" push/backfill
 // path (see pushChatSay below), so this timeout only needs to cover a few seconds. It's kept at 60s anyway:
-// back when it was 20s (2026-12-23), it raced an older voice-desk server that held a reply open for up to
-// VOICE_DESK_HOLD_SECONDS (25s), and three real replies that took 27, 30, and 56 seconds got cut off early
-// with a "couldn't reach the computer" error. The server side was fixed (2026-12-24: it acks immediately
-// now), but the app can still talk to an older server, so the phone keeps enough slack to never time out
-// before the server would anyway — as long as nothing disconnects, the reply always arrives, ack or push.
+// back when it was 20s (2026-12-23), it raced an older relay server that held a reply open for up to its
+// own hold time (25s), and three real replies that took 27, 30, and 56 seconds got cut off early with a
+// "couldn't reach the computer" error. The server side was fixed (2026-12-24: it acks immediately now),
+// but the app can still talk to an older server, so the phone keeps enough slack to never time out before
+// the server would anyway — as long as nothing disconnects, the reply always arrives, ack or push.
 const POST_TIMEOUT_MS = 60_000;
 
 // The panel's native proxy (MainActivity.shouldInterceptRequest) cannot carry a POST body across to the agent —
@@ -172,7 +172,7 @@ async function taskLabel(taskKey) {
 }
 
 // /api/chat's JSON "error" is one of these short machine codes (see agent/Program.cs's /api/chat and
-// TaskChatRelay.PostAsync, which folds every other HTTP failure — including voice-desk's own 4xx/5xx — into
+// TaskChatRelay.PostAsync, which folds every other HTTP failure — including the relay's own 4xx/5xx — into
 // "relay_unreachable"); anything not in this map is an engine-only message ("engine must be …") that the
 // user never sees in practice, so it is shown as-is rather than guessing a translation for it.
 const CHAT_ERROR_MESSAGE = {

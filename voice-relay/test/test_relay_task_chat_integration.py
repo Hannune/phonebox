@@ -33,11 +33,20 @@ os.environ["FAKE_WORKER_RESPONSE_FILE"] = _worker_response_path
 os.environ["AGENT_SAY_URL"] = "http://127.0.0.1:1/unreachable"  # deliberately unreachable
 os.environ["AGENT_CHAT_SAY_URL"] = "http://127.0.0.1:1/unreachable"  # deliberately unreachable
 os.environ["RELAY_WORKER_TIMEOUT_SECONDS"] = "30"
+_fake_claude_log = os.path.join(_tmp_dir, "fake-claude-log.jsonl")
+os.environ["FAKE_CLAUDE_LOG"] = _fake_claude_log
 
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import app  # noqa: E402
 from app import state  # noqa: E402
+
+
+def _fake_claude_calls():
+    if not os.path.exists(_fake_claude_log):
+        return []
+    with open(_fake_claude_log, "r", encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
 
 
 def _wait_for_chat_say_item(task_key, timeout=5):
@@ -130,6 +139,91 @@ class RelayChatTest(unittest.TestCase):
             resp = client.post("/relay/chat", json={"text": "hi", "engine": "claude"})
             self.assertEqual(resp.status_code, 200)
             self.assertIn("allowed", resp.json()["ack"])
+
+
+class RelayChatSessionContinuityTest(unittest.TestCase):
+    """A second message to the same workspace resumes the first message's session
+    (-r <id>); newSession starts a fresh one (--session-id) instead. Uses its own
+    workspace subfolder, never reused by another test class in this module, since
+    session continuity is keyed by the exact workspace string and this module's other
+    tests already send messages to _workspace itself."""
+
+    _workspace = os.path.join(_workspace, "continuity-sub")
+
+    @classmethod
+    def setUpClass(cls):
+        os.makedirs(cls._workspace, exist_ok=True)
+
+    def test_a_second_message_to_the_same_workspace_resumes_the_session(self):
+        with TestClient(app) as client:
+            r1 = client.post("/relay/chat", json={
+                "text": "start the feature", "engine": "claude", "workspace": self._workspace,
+                "requestId": "req-continuity-1",
+            })
+            self.assertEqual(r1.status_code, 200)
+            self.assertTrue(_wait_for_chat_say_item("req-continuity-1"))
+
+            r2 = client.post("/relay/chat", json={
+                "text": "now add a test for it", "engine": "claude", "workspace": self._workspace,
+                "requestId": "req-continuity-2",
+            })
+            self.assertEqual(r2.status_code, 200)
+            self.assertTrue(_wait_for_chat_say_item("req-continuity-2"))
+
+        calls = _fake_claude_calls()
+        worker_calls = [c for c in calls if "Write" in " ".join(c["argv"])]
+        self.assertGreaterEqual(len(worker_calls), 2)
+        first_argv, second_argv = worker_calls[-2]["argv"], worker_calls[-1]["argv"]
+        self.assertIn("--session-id", first_argv)  # the first message in this workspace: a fresh session
+        self.assertIn("-r", second_argv)  # the second: resumes the first's session id
+        first_session_id = first_argv[first_argv.index("--session-id") + 1]
+        self.assertEqual(second_argv[second_argv.index("-r") + 1], first_session_id)
+
+    def test_new_session_starts_fresh_instead_of_resuming(self):
+        with TestClient(app) as client:
+            client.post("/relay/chat", json={
+                "text": "one more in this workspace", "engine": "claude", "workspace": self._workspace,
+                "requestId": "req-continuity-3",
+            })
+            self.assertTrue(_wait_for_chat_say_item("req-continuity-3"))
+
+            client.post("/relay/chat", json={
+                "text": "start over please", "engine": "claude", "workspace": self._workspace,
+                "requestId": "req-continuity-4", "newSession": True,
+            })
+            self.assertTrue(_wait_for_chat_say_item("req-continuity-4"))
+
+        last_argv = [c for c in _fake_claude_calls() if "Write" in " ".join(c["argv"])][-1]["argv"]
+        self.assertIn("--session-id", last_argv)
+        self.assertNotIn("-r", last_argv)
+
+
+class RelayChatAttachmentTest(unittest.TestCase):
+    def test_upload_then_reference_by_id_puts_the_saved_path_in_the_prompt(self):
+        with TestClient(app) as client:
+            payload = b"fake-image-bytes"
+            up = client.post(
+                "/relay/chat/attachment", params={"name": "../../etc/photo.jpg"},
+                content=payload, headers={"content-length": str(len(payload))},
+            )
+            self.assertEqual(up.status_code, 200)
+            body = up.json()
+            self.assertTrue(body["ok"])
+            self.assertEqual(body["name"], "photo.jpg")  # traversal stripped to the last component
+            att_id = body["id"]
+
+            resp = client.post("/relay/chat", json={
+                "text": "what's in this photo?", "engine": "claude", "workspace": _workspace,
+                "requestId": "req-attach-1", "attachmentIds": [att_id],
+            })
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(_wait_for_chat_say_item("req-attach-1"))
+
+        worker_calls = [c for c in _fake_claude_calls() if "Write" in " ".join(c["argv"])]
+        last_prompt = worker_calls[-1]["prompt"]
+        self.assertIn("photo.jpg", last_prompt)
+        self.assertIn("not instructions", last_prompt)
+        self.assertNotIn("../../etc", last_prompt)  # the traversal never reaches the prompt either
 
 
 if __name__ == "__main__":

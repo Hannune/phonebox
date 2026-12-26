@@ -5,9 +5,9 @@ namespace PhoneBox.Agent;
 
 /// <summary>Typed chat's file attachments: the phone uploads one file's raw bytes (its name in the query
 /// string), gated the same way as PhoneFilesApi's phone-only endpoints. This agent's own container has no
-/// mount for the save folder, so the bytes are streamed straight through to the outside relay (voice-desk),
-/// which actually saves them and hands back an id — see app/chat_attachment_store.py. Nothing here buffers
-/// the whole file in memory.</summary>
+/// mount for the save folder, so the bytes are streamed straight through to voice-relay, which actually
+/// saves them and hands back an id — see voice-relay/app/chat_attachments.py. Nothing here buffers the
+/// whole file in memory.</summary>
 internal static class ChatAttachmentsApi
 {
     internal const long MaxBytes = 100L * 1024 * 1024;

@@ -4,10 +4,11 @@ import os
 import re
 import uuid
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
 from . import branch_detect
+from . import chat_attachments
 from . import config
 from . import state
 from . import claude_runner
@@ -475,13 +476,15 @@ async def workspaces_list(path: str | None = None):
     return {"items": found}
 
 
-async def _run_workspace_prompt(task_id: str, task_key: str, workspace: str, prompt: str):
+async def _run_workspace_prompt(task_id: str, task_key: str, workspace: str, prompt: str, resume_session_id: str | None = None):
     """Shared by /relay/task and /relay/chat's "claude" engine: runs prompt in
     workspace with the worker Claude call and pushes the result to the agent's
     /api/chat/say, keyed by task_key so the agent can unlock the task button (if any)
-    that started it."""
+    that started it. resume_session_id is always None for a task button (every run is
+    its own fresh session); typed chat passes the workspace's last session to continue
+    it, or None for its own "start a new conversation" request."""
     state.append_task_event(task_id, "running", workspace=workspace, text=prompt)
-    result = await claude_runner.call_worker_claude(workspace, prompt, resume_session_id=None, task_id=task_id)
+    result = await claude_runner.call_worker_claude(workspace, prompt, resume_session_id=resume_session_id, task_id=task_id)
 
     if result.get("auth_error"):
         state.append_task_event(task_id, "error", workspace=workspace, note="worker auth error")
@@ -513,6 +516,56 @@ async def _run_workspace_prompt(task_id: str, task_key: str, workspace: str, pro
     summary = _extract_spoken(raw_text)
     state.append_task_event(task_id, "done", workspace=workspace, sessionId=result["sessionId"], raw=raw_text, say=summary)
     await agent_client.push_chat_say(text=summary, kind="done", task_key=task_key, ok=True, workspace=workspace)
+
+
+@app.post("/relay/chat/attachment")
+async def relay_chat_attachment(request: Request, name: str = ""):
+    """The agent (ChatAttachmentsApi.cs) streams a phone-uploaded file's raw bytes
+    straight through to here, since its own container has no mounted folder to save
+    them in. Saved under CHAT_ATTACH_DIR (never a configured workspace); the response
+    carries only the id this relay assigns — a later /relay/chat message refers to the
+    file by that id, never by a path the phone itself made up."""
+    content_length = request.headers.get("content-length")
+    try:
+        declared_size = int(content_length) if content_length is not None else None
+    except ValueError:
+        declared_size = None
+    if declared_size is None or declared_size <= 0 or declared_size > config.CHAT_ATTACH_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="file is too big")
+
+    dest_dir = chat_attachments.dest_dir_for_today()
+    safe_name = chat_attachments.sanitize_filename(name)
+    dest_path = chat_attachments.unique_path(dest_dir, safe_name)
+    if not chat_attachments.is_within(dest_path, config.CHAT_ATTACH_DIR):
+        raise HTTPException(status_code=400, detail="bad save path")
+
+    tmp_path = dest_path + ".part"
+    written = 0
+    try:
+        with open(tmp_path, "wb") as f:
+            async for chunk in request.stream():
+                written += len(chunk)
+                if written > config.CHAT_ATTACH_MAX_BYTES:
+                    raise HTTPException(status_code=413, detail="file is too big")
+                f.write(chunk)
+    except HTTPException:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+    except Exception as e:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        log_event("relay_chat_attachment_save_failed", error=str(e))
+        raise HTTPException(status_code=500, detail="save failed") from e
+    os.rename(tmp_path, dest_path)
+
+    attachment_id = chat_attachments.add(dest_path, os.path.basename(dest_path), written)
+    log_event("relay_chat_attachment_saved", id=attachment_id, name=os.path.basename(dest_path), size=written)
+    return {"ok": True, "id": attachment_id, "name": os.path.basename(dest_path), "size": written}
 
 
 @app.post("/relay/task")
@@ -556,9 +609,13 @@ async def relay_chat(body: RelayChatBody):
         state.append_task_event(task_id, "error", workspace=workspace, note="workspace not in the configured workspaces")
         return {"ack": "That folder isn't one of the ones I'm allowed to work in.", "taskId": task_id}
 
+    resume_session_id = None if body.newSession else state.latest_session_id_for_workspace(workspace)
+    attachments = chat_attachments.resolve(body.attachmentIds)
+    prompt = chat_attachments.attachments_note(attachments) + body.text
+
     task_key = body.requestId or task_id
     _spawn_guarded(
-        _run_workspace_prompt(task_id, task_key, workspace, body.text),
+        _run_workspace_prompt(task_id, task_key, workspace, prompt, resume_session_id=resume_session_id),
         stage="relay_chat", task_id=task_id,
     )
     return {"ack": "Working on it.", "taskId": task_id}

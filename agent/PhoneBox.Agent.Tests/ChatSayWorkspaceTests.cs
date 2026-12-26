@@ -55,11 +55,11 @@ public sealed class ChatSayWorkspaceTests : IDisposable
         try
         {
             var first = new ChatSayStore(NullLogger<ChatSayStore>.Instance, configDir: dir);
-            first.Add(taskKey: null, kind: "chat", say: "하나", ok: true);
-            first.Add(taskKey: null, kind: "chat", say: "둘", ok: true);
+            first.Add(taskKey: null, kind: "chat", say: "one", ok: true);
+            first.Add(taskKey: null, kind: "chat", say: "two", ok: true);
 
             var restarted = new ChatSayStore(NullLogger<ChatSayStore>.Instance, configDir: dir);
-            var item = restarted.Add(taskKey: null, kind: "chat", say: "셋", ok: true);
+            var item = restarted.Add(taskKey: null, kind: "chat", say: "three", ok: true);
 
             Assert.Equal(3, item.Seq);
         }

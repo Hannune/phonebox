@@ -376,6 +376,9 @@ Musl Linux (such as Alpine) has no release build. See the [full compatibility ta
 
 The [UMIDIGI BISON extras](extras/umidigi-bison) contain the reversible, no-root tune-up used on the original development phone.
 
+The [Claude Code approval hooks extras](extras/claude-approve) are an optional pair of hook scripts
+for faster phone card withdrawal and a no-timeout wait on top of the app's own built-in hook.
+
 ## Community add-ons
 
 Add-ons are written and maintained by their authors. PhoneBox doesn't review or ship them. They run with your own

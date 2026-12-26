@@ -43,6 +43,65 @@ class AllowedRootForTest(unittest.TestCase):
         self.assertIsNone(workspaces.allowed_root_for(_root + "-2"))
 
 
+class SymlinkEscapeTest(unittest.TestCase):
+    """A symlink inside an allowed root pointing outside it must not let path/listdir
+    reach outside, even though its own lexical (normpath) form still starts with the
+    allowed root's own prefix string."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.outside = os.path.join(_tmp_dir, "outside-secret")
+        os.makedirs(cls.outside, exist_ok=True)
+        with open(os.path.join(cls.outside, "flag.txt"), "w", encoding="utf-8") as f:
+            f.write("should never be reachable")
+        cls.link = os.path.join(_root, "escape-link")
+        if not os.path.islink(cls.link):
+            os.symlink(cls.outside, cls.link)
+
+    def test_a_symlink_to_outside_the_root_is_not_allowed(self):
+        self.assertIsNone(workspaces.allowed_root_for(self.link))
+
+    def test_listing_through_the_symlink_is_none_not_the_outside_folder(self):
+        self.assertIsNone(workspaces.list_subfolders(self.link))
+
+    def test_dotdot_out_of_the_root_is_not_allowed(self):
+        self.assertIsNone(workspaces.allowed_root_for(os.path.join(_root, "..")))
+
+
+class DeniedPathItselfTest(unittest.TestCase):
+    """Asking directly for a denied folder (not just seeing it in a listing) is refused
+    the same way, whether named .git or secrets."""
+
+    def test_secrets_itself_is_not_allowed(self):
+        self.assertIsNone(workspaces.allowed_root_for(os.path.join(_root, "secrets")))
+
+    def test_a_dotfolder_itself_is_not_allowed(self):
+        os.makedirs(os.path.join(_root, ".hidden2"), exist_ok=True)
+        self.assertIsNone(workspaces.allowed_root_for(os.path.join(_root, ".hidden2")))
+
+    def test_a_nested_secrets_is_not_allowed(self):
+        os.makedirs(os.path.join(_root, "src", "secrets"), exist_ok=True)
+        self.assertIsNone(workspaces.allowed_root_for(os.path.join(_root, "src", "secrets")))
+
+
+class RootSlashTest(unittest.TestCase):
+    """A configured root of "/" (allow everything) must still work, not break on the
+    empty string rstrip("/") leaves it as."""
+
+    def setUp(self):
+        self._orig = workspaces._roots
+        workspaces._roots = lambda: [{"path": "/", "label": "everything"}]
+
+    def tearDown(self):
+        workspaces._roots = self._orig
+
+    def test_root_slash_allows_an_arbitrary_path(self):
+        self.assertEqual(workspaces.allowed_root_for(_root), "/")
+
+    def test_root_slash_still_denies_secrets(self):
+        self.assertIsNone(workspaces.allowed_root_for(os.path.join(_root, "secrets")))
+
+
 class ListSubfoldersTest(unittest.TestCase):
     def test_lists_subfolders_only_not_files(self):
         items = workspaces.list_subfolders(_root)

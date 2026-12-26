@@ -34,6 +34,12 @@ SAY_MAX_RETRIES = int(os.environ.get("RELAY_SAY_MAX_RETRIES", "20"))
 # answers (POST /api/chat/say on the agent instead of /api/voicechat/say).
 CHAT_SAY_QUEUE_FILE = os.path.join(STATE_DIR, "chat-say-queue.json")
 
+# Typed chat's file attachments (app/chat_attachments.py): kept under STATE_DIR, not a
+# configured workspace — attachments are prompt material, never something the folder
+# picker or a workspace listing can reach.
+CHAT_ATTACH_DIR = os.path.join(STATE_DIR, "chat-attachments")
+CHAT_ATTACH_MAX_BYTES = int(os.environ.get("RELAY_CHAT_ATTACH_MAX_BYTES", str(100 * 1024 * 1024)))
+
 
 def _block_test_against_prod_state():
     """Refuse to start if VOICE_RELAY_TEST=1 but STATE_DIR is the production state dir

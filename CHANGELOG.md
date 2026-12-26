@@ -8,7 +8,10 @@ notification that still reaches the phone when the app is closed, a chat folder 
 for the voice conversation widget's typed-chat path, task buttons that start with no defaults and reuse that same
 folder picker for their workspace field, and storing approval history under the agent's `--config` path so it
 survives a container or install swap instead of living next to a path that can be wiped out from under
-it. See the [Hannune fork section of the README](README.md#why-i-forked-it) for status and how each one works.
+it, and an optional pair of Claude Code hook scripts under [extras/claude-approve](extras/claude-approve)
+that withdraw a phone's approval card as soon as the terminal side answers instead of waiting for the
+tool call to finish. See the [Hannune fork section of the README](README.md#why-i-forked-it) for status
+and how each one works.
 
 ## Unreleased
 

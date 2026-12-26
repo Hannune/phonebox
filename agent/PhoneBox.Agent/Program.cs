@@ -1286,7 +1286,7 @@ app.MapPost("/api/tasks/run", async (string? id, TaskButtons buttons, ConfigStor
 // Plain chat (no task button): the outside relay picks the engine's reply, this only carries the text (and, for
 // Claude, the chosen workspace and a client-generated requestId so the same message is not run twice) there and
 // the ack back, same as /api/tasks/run above but for /relay/chat. No workspace/requestId (an older app): the
-// relay body is unchanged, so an older voice-desk still sees the same shape.
+// relay body is unchanged, so an older relay still sees the same shape.
 app.MapPost("/api/chat", async (string? text, string? engine, string? workspace, string? requestId, bool? newSession, string? attachmentIds, ConfigStore cfg, CancellationToken ct) =>
 {
     if (engine is not ("gemma" or "claude"))
@@ -1363,9 +1363,9 @@ app.MapGet("/api/activity", async (ConfigStore cfg, CancellationToken ct) =>
 });
 
 // Folder picker for typed-chat's Claude workspace: the phone only ever sees folder names, never file names or
-// contents, and only reaches them through this paired-and-authed agent endpoint (never voice-desk directly).
-// No path: the three allowed roots. A path: that folder's own subfolders (voice-desk rejects/empties anything
-// outside the roots or named secrets/.git/node_modules/a dotfolder/__pycache__, see app/workspaces.py).
+// contents, and only reaches them through this paired-and-authed agent endpoint (never the relay directly).
+// No path: the configured workspace roots. A path: that folder's own subfolders (the relay rejects/empties
+// anything outside the roots or named secrets/.git/node_modules/a dotfolder/__pycache__, see app/workspaces.py).
 app.MapGet("/api/chat/workspaces", async (string? path, ConfigStore cfg, CancellationToken ct) =>
 {
     if (!TaskChatRelay.TryBaseUri(cfg, out var baseUri))
@@ -2291,9 +2291,9 @@ internal static class TaskChatRelay
         return false;
     }
 
-    /// <summary>Streams a chat attachment's raw bytes straight to the relay (voice-desk), which is the only
-    /// side with the save folder mounted — see ChatAttachmentsApi.cs/CHAT.md. No JSON body: the relay reads
-    /// <paramref name="length"/> bytes off the request body itself.</summary>
+    /// <summary>Streams a chat attachment's raw bytes straight to the relay, which is the only side with a
+    /// save folder of its own — see ChatAttachmentsApi.cs and voice-relay/app/chat_attachments.py. No JSON
+    /// body: the relay reads <paramref name="length"/> bytes off the request body itself.</summary>
     public static async Task<(int Status, JsonDocument? Doc, string? Error)> PostStreamAsync(
         Uri baseUri, string path, Stream body, long length, int timeoutSeconds, CancellationToken ct, HttpClient? client = null)
     {

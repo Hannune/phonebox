@@ -260,3 +260,14 @@ def upsert_voice_session(workspace: str, session_id: str, prompt: str):
         }
     )
     write_voice_sessions(sessions)
+
+
+def latest_session_id_for_workspace(workspace: str) -> str | None:
+    """The most recently updated resumable session for this workspace (by updatedAt),
+    for typed chat to continue the same conversation on its next message — None if
+    there isn't one yet, so the caller starts a fresh session instead."""
+    candidates = [s for s in read_voice_sessions() if s.get("workspace") == workspace and s.get("sessionId")]
+    if not candidates:
+        return None
+    candidates.sort(key=lambda s: s.get("updatedAt") or "", reverse=True)
+    return candidates[0]["sessionId"]

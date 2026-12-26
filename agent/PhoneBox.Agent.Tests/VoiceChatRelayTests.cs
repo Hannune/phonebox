@@ -5,8 +5,8 @@ using PhoneBox.Agent;
 using Xunit;
 
 /// <summary>The outside relay calls (relay/say via VoiceChatRelay, relay/task, relay/chat and activity via
-/// TaskChatRelay in Program.cs) carry an X-Ticket header so voice-desk can require one (VOICE_DESK_REQUIRE_TICKET),
-/// without the X-Ticket helper's own shape re-tested here (see TurnEndTicketTests).</summary>
+/// TaskChatRelay in Program.cs) carry an X-Ticket header so the relay can require and check one if it
+/// chooses to, without the X-Ticket helper's own shape re-tested here (see TurnEndTicketTests).</summary>
 public sealed class VoiceChatRelayTests : IDisposable
 {
     private readonly string _secretPath = Path.Combine(Path.GetTempPath(), "pb-relay-ticket-secret-" + Guid.NewGuid());
