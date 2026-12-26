@@ -32,6 +32,7 @@ class WhisperStt(
     @Volatile private var recording = false
     @Volatile private var activeSession: String? = null
     @Volatile private var cancelled = false
+    private val focusHeld = AtomicBoolean(false)
 
     override fun prepare(): Boolean {
         val model = VoiceModelStore.pathFor(activity, modelId)
@@ -80,11 +81,13 @@ class WhisperStt(
             cancelled = false
             recorder = r
             recording = true
+            if (focusHeld.compareAndSet(false, true)) AudioFocusGate.acquire(activity, AudioFocusGate.Kind.EXCLUSIVE)
             callback(sessionId, "started", "", "", id, 0L)
             val samples = recordLoop(r, sessionId)
             recording = false
             r.release()
             recorder = null
+            if (focusHeld.compareAndSet(true, false)) AudioFocusGate.release(activity)
             if (cancelled || activeSession != sessionId) return@execute
             activeSession = null
             transcribe(sessionId, samples, System.nanoTime())
@@ -159,6 +162,7 @@ class WhisperStt(
         recording = false
         recorder?.let { runCatching { it.stop() }; it.release() }
         recorder = null
+        if (focusHeld.compareAndSet(true, false)) AudioFocusGate.release(activity)
         if (contextPtr != 0L) { WhisperLib.freeContext(contextPtr); contextPtr = 0L }
         executor.shutdownNow()
     }

@@ -24,22 +24,48 @@ public static partial class ClaudeHook
     internal static readonly string WslInstallsPath = Path.Combine(AppPaths.ConfigDir, "claude-hook-wsl.json");
 
     /// <summary>
-    /// When the user answers a permission prompt in Claude Code's own window, Claude Code does not end the
-    /// PermissionRequest hook: the card stayed on the phone until it expired. PostToolUse, Stop and UserPromptSubmit
-    /// show that Claude Code went on, so these hooks withdraw the card: PostToolUse only the card of the same request,
-    /// the others every card of the session. (Denying in the terminal already ends the hook, which cancels the card.)
+    /// When the user answers a permission prompt in Claude Code's own window (or a host racing the hook, such as the
+    /// VS Code extension's canUseTool, decides first — code.claude.com/docs/en/hooks.md, PermissionRequest: "the
+    /// hooks run alongside your host, and whichever decides first applies"), Claude Code does not end the
+    /// PermissionRequest hook early either way: it keeps running to its own timeout (seen in production,
+    /// tools/logs/phonebox-claude-approve/202612.log, two real no_answer entries that ran 70.77s/175.96s, their own
+    /// full --max-time), so the card stayed on the phone until it expired. PostToolUse/PostToolUseFailure, Stop,
+    /// UserPromptSubmit and Interrupt show that Claude Code went on regardless, so these hooks withdraw the card:
+    /// PostToolUse/PostToolUseFailure only the card of the same request, the others every card of the session
+    /// (Interrupt covers Esc and a plain Deny alike, both of which end the turn the same way — see Interrupt's
+    /// "reason": "permission_denied").
     /// </summary>
     public const string ContinuedEndpoint = "/api/hooks/claude/continued";
-    internal static readonly string[] ContinuedEvents = ["PostToolUse", "Stop", "UserPromptSubmit"];
+    internal static readonly string[] ContinuedEvents = ["PostToolUse", "PostToolUseFailure", "Stop", "UserPromptSubmit", "Interrupt"];
+
+    /// <summary>A card with no time limit (0, Claude's TimeoutSec only) still needs a concrete ExpiresAt so
+    /// ApprovalStore's math (and the phone's countdown) has something to work with: 10 years out, far past any
+    /// real wait, instead of a special "never" value that every reader would need to know about.</summary>
+    private const long NoLimitMs = 10L * 365 * 24 * 3600 * 1000;
+
+    /// <summary>The card's ExpiresAt for a timeout in seconds; 0 = no limit (see <see cref="NoLimitMs"/>), any other
+    /// value is clamped the way every agent's timeout always was.</summary>
+    internal static long ExpiresAt(long now, int timeoutSec) =>
+        now + (timeoutSec == 0 ? NoLimitMs : Math.Clamp(timeoutSec, 10, 3600) * 1000L);
+
+    /// <summary>The hook's own wait (settings.json "timeout", and the curl call's --max-time): 0 = no limit reads as
+    /// 7 days, inside Node's own setTimeout limit (~24.8 days, 2^31-1 ms) with headroom, instead of an actual "never"
+    /// that could wedge the hook process if the agent is ever unreachable.</summary>
+    private const int SevenDaysSec = 7 * 24 * 3600;
+    private static int HookTimeoutSec(int timeoutSec) => timeoutSec == 0 ? SevenDaysSec : Math.Clamp(timeoutSec, 10, 3600) + 15;
 
     public static int Continued(JsonElement input, ApprovalStore approvals)
     {
         if (input.ValueKind != JsonValueKind.Object) return 0;
         var session = Str(input, "session_id") ?? "";
         if (session.Length == 0) return 0;
+        var ev = Str(input, "hook_event_name");
         // Stop runs this hook and the reply hook side by side: the reply card the other one is putting up stays
-        if (Str(input, "hook_event_name") == "Stop") return approvals.Withdraw("Claude Code", session, exceptTool: ReplyTitle);
-        if (Str(input, "hook_event_name") != "PostToolUse") return approvals.Withdraw("Claude Code", session);
+        if (ev == "Stop") return approvals.Withdraw("Claude Code", session, exceptTool: ReplyTitle);
+        // Interrupt (Esc, or a plain Deny — both end the turn) and UserPromptSubmit have no tool_name of their own:
+        // withdraw every card of the session. PostToolUse and PostToolUseFailure name the one request that finished
+        // or failed, so only that card goes below.
+        if (ev != "PostToolUse" && ev != "PostToolUseFailure") return approvals.Withdraw("Claude Code", session);
         var tool = Str(input, "tool_name") ?? "a tool";
         var ti = input.TryGetProperty("tool_input", out var t) && t.ValueKind == JsonValueKind.Object ? t : default;
         // the same title and detail DecideAsync put on the card. There is no request id to match: two identical
@@ -83,7 +109,7 @@ public static partial class ClaudeHook
         var detail = last is { Length: > 0 } ? (last.Length > 3000 ? last[..3000] + "…" : last)
             : "Claude Code finished its turn. Type what it should do next, or let this card go.";
         var a = new Approval(ApprovalStore.NewId(), "Claude Code", sessionId, project, cwd.Length <= 1000 ? cwd : "…" + cwd[^999..],
-            ReplyTitle, detail, null, now, now + Math.Clamp(c.TimeoutSec, 10, 3600) * 1000L, "question", Custom: true, Reply: true);
+            ReplyTitle, detail, null, now, ExpiresAt(now, c.TimeoutSec), "question", Custom: true, Reply: true);
         var answer = await approvals.AskAsync(a, aborted);
         // Done completes the card with no answer (see ApprovalStore.Decide), so any text here is a reply, even "skip"
         return answer is { Length: > 0 } ? answer : null;
@@ -349,7 +375,7 @@ public static partial class ClaudeHook
         var question = allowQuestions && tool == "AskUserQuestion";
         var shownCwd = cwd.Length <= 1000 ? cwd : "…" + cwd[^999..];
         return new Approval(ApprovalStore.NewId(), source, sessionId, project, shownCwd, ToolTitle(tool), question ? QuestionDetail(ti) : Detail(tool, ti),
-            ti.ValueKind == JsonValueKind.Object ? Str(ti, "description") : null, now, now + Math.Clamp(timeoutSec ?? c.TimeoutSec, 10, 3600) * 1000L,
+            ti.ValueKind == JsonValueKind.Object ? Str(ti, "description") : null, now, ExpiresAt(now, timeoutSec ?? c.TimeoutSec),
             question ? "question" : "permission", HighRisk: !question && IsHighRisk(tool),
             Options: question ? choices : null, Custom: question && choices is not null && typed, UntitledProject: untitled);
     }
@@ -453,8 +479,8 @@ public static partial class ClaudeHook
     // --noproxy: a proxy in the user's curl settings (or *_proxy variables) must never receive the request, which
     // carries the command and paths the agent asks about
     // Windows runs curl.exe (the hook may run in PowerShell, where curl is Invoke-WebRequest); WSL, Linux and macOS curl
-    internal static string HookCommand(int port, string endpoint, bool windows, string? skipWhenEnv = null) =>
-        $"{(windows ? "curl.exe" : "curl")} -s --noproxy 127.0.0.1 --max-time 3600 -X POST http://127.0.0.1:{port}{endpoint} -H \"Content-Type: application/json\"" +
+    internal static string HookCommand(int port, string endpoint, bool windows, string? skipWhenEnv = null, int maxTimeSec = 3600) =>
+        $"{(windows ? "curl.exe" : "curl")} -s --noproxy 127.0.0.1 --max-time {maxTimeSec} -X POST http://127.0.0.1:{port}{endpoint} -H \"Content-Type: application/json\"" +
         (endpoint == Endpoint && ValidEnvName(skipWhenEnv) ? $" -H \"X-PhoneBox-Skip-Env: {(windows ? "%" + skipWhenEnv + "%" : "${" + skipWhenEnv + "}")}\"" : "") +
         " --data-binary \"@-\"";
 
@@ -476,8 +502,8 @@ public static partial class ClaudeHook
         ConfigureEvent(hooks, "Stop", StopEndpoint, install, new JsonObject
         {
             ["type"] = "command",
-            ["command"] = HookCommand(port, StopEndpoint, windows) + " || exit 0",
-            ["timeout"] = Math.Clamp(timeoutSec, 10, 3600) + 15,
+            ["command"] = HookCommand(port, StopEndpoint, windows, maxTimeSec: HookTimeoutSec(timeoutSec)) + " || exit 0",
+            ["timeout"] = HookTimeoutSec(timeoutSec),
         });
 
     private static void ConfigureEvent(JsonObject hooks, string ev, string endpoint, bool install, JsonObject hook)
@@ -685,8 +711,8 @@ public static partial class ClaudeHook
                     ["hooks"] = new JsonArray(new JsonObject
                     {
                         ["type"] = "command",
-                        ["command"] = HookCommand(port, endpoint, win, skipWhenEnv),
-                        ["timeout"] = Math.Clamp(timeoutSec, 10, 3600) + 15,
+                        ["command"] = HookCommand(port, endpoint, win, skipWhenEnv, maxTimeSec: HookTimeoutSec(timeoutSec)),
+                        ["timeout"] = HookTimeoutSec(timeoutSec),
                     }),
                 });
             if (groups.Count > 0)

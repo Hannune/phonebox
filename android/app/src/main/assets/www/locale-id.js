@@ -147,6 +147,7 @@ window.PhoneBoxLocaleData = Object.assign(window.PhoneBoxLocaleData || {}, {
       "panel.answerInTerminal": "Jawab di terminal pada PC Anda",
       "panel.askedInTerminalIn": "jika tidak diminta dalam terminal dalam {time}",
       "panel.askingInTerminal": "bertanya di terminal...",
+      "panel.waitingSince": "menunggu jawaban · diterima pukul {time}",
       "panel.questionWaiting": "Pertanyaan menunggu di terminal",
       "panel.allowedTool": "Dibolehkan: {tool}",
       "panel.deniedTool": "Ditolak: {tool}",

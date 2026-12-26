@@ -170,6 +170,28 @@ public sealed class BridgeGateTests : IAsyncLifetime
         Assert.Equal("text/event-stream", res.Content.Headers.ContentType?.MediaType);
     }
 
+    /// <summary>A Wi-Fi-paired phone (not just a USB one) must be able to fetch a turn-end ticket: the Lan.AllowedOverLan
+    /// allow-list once missed this path (added with BridgeApi/TurnEndTicket but not here), so every Wi-Fi-only phone's
+    /// voice chat ticket request came back 403 and it silently fell back to no ticket, which turn-end-listen-v2 then
+    /// refused (2026-12-24).</summary>
+    [Fact]
+    public async Task TheWifiPortCanFetchATurnEndTicket()
+    {
+        var secretPath = Path.Combine(_root, "ticket.key");
+        File.WriteAllText(secretPath, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd");
+        Environment.SetEnvironmentVariable("PHONEBOX_TICKET_SECRET_FILE", secretPath);
+        try
+        {
+            using var res = await _http!.SendAsync(Message(HttpMethod.Get, Url("wifi", "/api/bridge/turn-end-ticket"), WifiKey));
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            Assert.Contains("ticket", await res.Content.ReadAsStringAsync());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PHONEBOX_TICKET_SECRET_FILE", null);
+        }
+    }
+
     [Fact]
     public async Task TheWifiPortWithThePairedKeyIsAccepted()
     {

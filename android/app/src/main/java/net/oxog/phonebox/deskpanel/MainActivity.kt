@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.content.pm.ActivityInfo
+import android.graphics.Rect
 import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -54,6 +55,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.RejectedExecutionException
@@ -62,6 +64,11 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.Locale
+
+/** Back (2026-12-25): window.onAndroidBack() answers "true" (as evaluateJavascript's JSON-encoded result, a quoted
+ *  string) when it closed something on screen; anything else — "false", "null" if the function is missing or threw,
+ *  or no callback result at all — means it had nothing left, so the OS takes over. */
+internal fun backShouldLeaveApp(result: String?): Boolean = result != "true"
 
 /**
  * Full-screen desk panel. The UI is plain HTML/JS bundled in assets/www.
@@ -89,6 +96,34 @@ class MainActivity : Activity(), SensorEventListener {
     // Set first in onDestroy: dictation and stream callbacks already queued on the UI thread then skip the destroyed WebView.
     @Volatile private var destroyed = false
     private val dictation by lazy { Dictation(this) { script -> if (!destroyed) web.evaluateJavascript(script, null) } }
+    private val sttSpeedTest by lazy { SttSpeedTest(this) { script -> if (!destroyed) web.evaluateJavascript(script, null) } }
+    private val talkSessionLazy = lazy {
+        TalkSession(
+            this,
+            { currentTtsEngine() },
+            { on -> talkKeepAwake = on; standbyApplyKeepAwake() },
+            pairedHost = { link.pairedHost() },
+            fetchTicket = { BridgeClient(link).fetchTurnEndTicket() },
+        ) { script ->
+            if (!destroyed) web.evaluateJavascript(script, null)
+        }
+    }
+    private val talkSession by talkSessionLazy
+    // voice-chat.js's own mic on/off loop (2026-12-20): a second, independent TalkSession instance in
+    // Mode.EXTERNAL — same mic/turn-end-listen-v2/barge-in machinery as talkSession above, reused as-is, but
+    // the recognized text and the reply's TTS stay on voice-chat.js's own existing paths (see TalkSession.kt).
+    private val voiceChatListenSessionLazy = lazy {
+        TalkSession(
+            this,
+            { currentTtsEngine() },
+            { on -> talkKeepAwake = on; standbyApplyKeepAwake() },
+            mode = TalkSession.Mode.EXTERNAL,
+            permissionRequestCode = TalkSession.PERMISSION_REQUEST_VOICE_CHAT,
+            pairedHost = { link.pairedHost() },
+            fetchTicket = { BridgeClient(link).fetchTurnEndTicket() },
+        ) { script -> if (!destroyed) web.evaluateJavascript(script, null) }
+    }
+    private val voiceChatListenSession by voiceChatListenSessionLazy
     private val haVoiceTtsLazy = lazy {
         HaVoiceTts(this) { active ->
             runOnUiThread {
@@ -98,6 +133,17 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private val haVoiceTts by haVoiceTtsLazy
     private lateinit var link: AgentLink
+    // Typed chat's file attachments (ChatAttachmentBridge.kt): the file the system camera app is about to fill in
+    // (set right before launching it, read back in onActivityResult) and the most recent pick's own cap, since
+    // ACTION_OPEN_DOCUMENT's multi-select has no built-in limit.
+    private var pendingCameraFile: File? = null
+    private var pendingChatAttachMax = 10
+    // Bytes already read for an attachment whose upload failed, so "Try again" (typed-chat.js) can retry without
+    // re-opening the original content:// Uri (its read grant may already be gone once the picker activity is no
+    // longer on top). Capped so a run of big failures cannot hold the phone's memory forever; dropped once an
+    // attachment is removed or uploads successfully.
+    private val chatAttachRetryCache = ConcurrentHashMap<String, Pair<String, ByteArray>>()
+    private val chatAttachRetryCacheMaxBytes = 200L * 1024 * 1024
     private lateinit var voiceLogUploader: VoiceLogUploader
     private lateinit var stream: AgentStream
     private val haVoiceRequestGate = Any()
@@ -105,12 +151,17 @@ class MainActivity : Activity(), SensorEventListener {
     private val haVoiceExecutor = Executors.newCachedThreadPool { r ->
         Thread(r, "ha-voice-request").apply { isDaemon = true }
     }
+    /** Holds the audio focus gate from postHaVoice's acquire until its request ends (any way it can: reply,
+     *  error, timeout exception, or a cancel below) - the "judging" step between listen and speak, which [AudioFocusGate]'s
+     *  own grace period cannot cover on its own once it runs this long. */
+    private val haVoiceFocusHeld = AtomicBoolean(false)
 
     private fun cancelHaVoiceRequest(requestId: Int) {
         if (requestId <= 0) return
         synchronized(haVoiceRequestGate) {
             haVoiceRequests.remove(requestId)?.cancel(true)
         }
+        if (haVoiceFocusHeld.compareAndSet(true, false)) AudioFocusGate.release(this)
     }
 
     private fun cancelHaVoiceRequests() {
@@ -118,6 +169,7 @@ class MainActivity : Activity(), SensorEventListener {
             haVoiceRequests.values.forEach { it.cancel(true) }
             haVoiceRequests.clear()
         }
+        if (haVoiceFocusHeld.compareAndSet(true, false)) AudioFocusGate.release(this)
     }
 
     // --------------------------------------------------------------------------- voice chat (voice-chat.js)
@@ -132,12 +184,15 @@ class MainActivity : Activity(), SensorEventListener {
     private var ttsEngine: VoiceTtsEngine? = null
     private val voiceChatRequestGate = Any()
     private val voiceChatRequests = mutableMapOf<Int, Future<*>>()
+    /** Same role as [haVoiceFocusHeld], for postVoiceChat's requests. */
+    private val voiceChatFocusHeld = AtomicBoolean(false)
 
     private fun cancelVoiceChatRequests() {
         synchronized(voiceChatRequestGate) {
             voiceChatRequests.values.forEach { it.cancel(true) }
             voiceChatRequests.clear()
         }
+        if (voiceChatFocusHeld.compareAndSet(true, false)) AudioFocusGate.release(this)
     }
 
     private fun voiceSttScript(sessionId: String, kind: String, text: String, error: String, engineId: String, ms: Long): String =
@@ -193,16 +248,6 @@ class MainActivity : Activity(), SensorEventListener {
         } else {
             existing?.release()
             val created = createTtsEngine(this, wanted)
-            // VoiceTtsEngine itself has no callback property (several workers share that interface's shape);
-            // only the concrete engines do, so each is wired up by its own type here.
-            val onResult: VoiceTtsCallback = { utteranceId, kind, error, engineId, msToFirstSoundMs ->
-                deliverVoiceTts(utteranceId, kind, error, engineId, msToFirstSoundMs)
-            }
-            when (created) {
-                is AndroidTtsEngine -> created.callback = onResult
-                is SupertonicTts -> created.callback = onResult
-                null -> {}
-            }
             ttsEngine = created
             created
         }
@@ -284,6 +329,9 @@ class MainActivity : Activity(), SensorEventListener {
     // roll it back when their port loses power); it only speeds the wake, about a second after the host
     // kernel enumerates the phone, beside the agent's own KEYCODE_WAKEUP on reconnect.
 
+    // talk.js (TalkSession): true for the length of a hands-free conversation, regardless of standbyMode — a
+    // call in progress must not let the screen sleep even on a panel whose standby is watching the computer.
+    @Volatile private var talkKeepAwake = false
     @Volatile private var standbyMode = "off"
     @Volatile private var standbyGraceMs = 30_000L
     @Volatile private var standbyAgentDataAt = 0L   // elapsedRealtime of the agent's last answer, either transport
@@ -308,7 +356,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     /** The panel may hold the display on while it believes the computer is running, or while standby is off. */
     private fun standbyApplyKeepAwake() {
-        if (standbyMode == "off" || standbyHostAlive) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (standbyMode == "off" || standbyHostAlive || talkKeepAwake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // The new window attributes have to be pushed at WindowManager again: a static page never relayouts on its
         // own, so after clearFlags the old keep-awake wakelock would linger and the screen would never sleep
@@ -597,6 +645,9 @@ class MainActivity : Activity(), SensorEventListener {
         link = AgentLink(this)
         voiceLogUploader = VoiceLogUploader(this, link)
         voiceLogUploader.start()
+        // AUDIOFOCUS_LOSS (a phone call, another app's exclusive playback): stop voice work quietly, the same
+        // cleanup as onPause, rather than keep reading a mic or speaking under someone else's audio.
+        AudioFocusGate.onLoss = { runOnUiThread { if (!destroyed) stopVoiceWorkOnFocusLoss() } }
         // once per process, not per activity, on a thread of its own: this activity's executor may be shut down before it runs
         if (lastRunLogged.compareAndSet(false, true)) Thread({ logLastRun() }, "fd-last-run").apply { isDaemon = true }.start()
         fdChecks.scheduleWithFixedDelay({ checkFds() }, 1, 1, TimeUnit.MINUTES)
@@ -679,12 +730,9 @@ class MainActivity : Activity(), SensorEventListener {
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) = giveKey(view, url)
             override fun onPageFinished(view: WebView, url: String?) {
                 if (storageMove != 0) moveStorageStep(view, url) else giveKey(view, url)
-                // A fresh document starts with --android-system-bars-top/bottom back at the stylesheet's 0px
-                // (requestApplyInsets below only re-fires the listener if WindowInsets themselves then change,
-                // which a same-value reload or reconnect does not do), so a reload with the bars already shown
-                // would leave the page unpadded under them until some later, unrelated insets change. Re-running
-                // this after every load closes that gap without waiting for one.
-                if (hasWeb) applySystemBarsPadding()
+                // The system-bars/keyboard clearance now lives on the native view (applyInsetsToWeb's margin on
+                // [web]), not in the page's own DOM, so a fresh document (reload, reconnect) does not reset it
+                // the way a pushed CSS variable used to - nothing to redo here.
             }
 
             // The renderer process is gone (crashed or killed for memory): this WebView cannot be used again, and
@@ -928,30 +976,88 @@ class MainActivity : Activity(), SensorEventListener {
         if (hasWeb) applySystemBarsPadding()
     }
 
-    /** With the bars shown, the page (--android-system-bars-top/bottom, read by .page's padding in style.css) is
-     *  pushed clear of them; with the bars hidden (edge-to-edge, today's behaviour) the page gets its own 0px
-     *  back. Native View.setPadding on the WebView does not move its rendered page at all (measured: the title
-     *  stayed under the status bar with the padding set), so this goes through the DOM instead. The listener
-     *  reads [showSystemBars] itself on every dispatch (not just when first attached), so a later rotation or
-     *  insets change after the flag goes back to hidden does not re-apply a stale value. */
+    /** Confines the WebView's own rendered page to the area clear of the system bars and the keyboard by resizing
+     *  the view itself — a margin on [web], which setContentView gave MarginLayoutParams of its own inside the
+     *  decor's content FrameLayout — rather than padding something inside the page. Native View.setPadding on the
+     *  WebView does not move its rendered page at all (measured: the title stayed under the status bar with the
+     *  padding set), and pushing a CSS variable into the DOM instead depends on every widget remembering to use it
+     *  (#1341-style bugs: a new element that forgot to). A margin on the view itself applies at the one place
+     *  every element renders into, so nothing can land under a bar by omission, and it reads the real WindowInsets
+     *  on every dispatch rather than the showSystemBars setting, which can disagree with what is actually drawn (a
+     *  device/emulator that keeps a bar on screen without delivering this callback at all would otherwise never
+     *  get a margin either).
+     *
+     *  The listener also reads the IME inset the same way, folding the keyboard into the same margin: on API 30+
+     *  WindowInsets.Type.ime() gives it directly; below R that type does not exist, and the app is edge-to-edge
+     *  everywhere so there is no adjustResize to size against, so [legacyKeyboardHeightPx] is kept up to date
+     *  instead (see there) and folded in here. Shrinking the WebView itself when the keyboard opens reflows the
+     *  page the same way adjustResize would: a typed-chat-style widget's input bar, fixed to the bottom of the
+     *  (now smaller) page, ends up sitting right above the keyboard on its own, with only the scrollable area
+     *  above it shrinking (no WebView panning or gap, #1335-style layout bug).
+     *
+     *  Left/right bars (the 3-button bar in landscape) are included the same way. The display cutout is left to
+     *  env(safe-area-inset-*), which the WebView already reports correctly on its own; folding it in here too
+     *  would double it up where a cutout and a bar overlap. */
     @Suppress("DEPRECATION")
     private fun applySystemBarsPadding() {
-        web.setOnApplyWindowInsetsListener { v, insets ->
-            val density = resources.displayMetrics.density
-            val (topPx, bottomPx) = if (!showSystemBars) 0f to 0f else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val bars = insets.getInsets(WindowInsets.Type.systemBars())
-                (bars.top / density) to (bars.bottom / density)
-            } else {
-                (insets.systemWindowInsetTop / density) to (insets.systemWindowInsetBottom / density)
-            }
-            web.evaluateJavascript(
-                "document.documentElement.style.setProperty('--android-system-bars-top','${topPx}px');" +
-                    "document.documentElement.style.setProperty('--android-system-bars-bottom','${bottomPx}px');",
-                null
-            )
+        web.setOnApplyWindowInsetsListener { _, insets ->
+            lastWindowInsets = insets
+            applyInsetsToWeb()
             insets
         }
+        // hideSystemUi (which calls this) runs on every resume and focus change, not just once: guarded so a
+        // phone below API 30 does not pile up one more of these listeners, called forever after, on each of them.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && !legacyLayoutListenerAdded) {
+            legacyLayoutListenerAdded = true
+            window.decorView.viewTreeObserver.addOnGlobalLayoutListener { updateLegacyKeyboardHeight() }
+        }
         web.requestApplyInsets()
+    }
+
+    /** Applies the latest WindowInsets (system bars, and the IME inset on API 30+) and, below R,
+     *  [legacyKeyboardHeightPx] as a margin on [web]; either source can change on its own (a bars toggle vs. a
+     *  keyboard open/close), so both call back into this rather than each touching its own part of the margin. */
+    private fun applyInsetsToWeb() {
+        val insets = lastWindowInsets ?: return
+        if (!hasWeb) return
+        val lp = web.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bars = insets.getInsets(WindowInsets.Type.systemBars())
+            val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
+            lp.leftMargin = bars.left
+            lp.topMargin = bars.top
+            lp.rightMargin = bars.right
+            lp.bottomMargin = maxOf(bars.bottom, keyboard)
+        } else {
+            lp.leftMargin = insets.systemWindowInsetLeft
+            lp.topMargin = insets.systemWindowInsetTop
+            lp.rightMargin = insets.systemWindowInsetRight
+            lp.bottomMargin = maxOf(insets.systemWindowInsetBottom, legacyKeyboardHeightPx.toInt())
+        }
+        web.layoutParams = lp
+    }
+
+    private var lastWindowInsets: WindowInsets? = null
+
+    /** Below API 30 there is no IME inset to read, so the keyboard height is measured the classic way: the decor
+     *  view's own height against the area the window manager still reports visible once the keyboard overlaps it
+     *  (getWindowVisibleDisplayFrame), which keeps reporting the real overlap under adjustNothing the same as it
+     *  would under adjustResize. The gap is screen-relative (a fraction of the decor view's own height), not a
+     *  fixed number of pixels, so it holds across phone sizes and still tells a keyboard apart from a rotation
+     *  or multi-window resize, both of which change the frame without leaving this much of it uncovered. */
+    private var legacyKeyboardHeightPx = 0f
+    private var legacyLayoutListenerAdded = false
+    private fun updateLegacyKeyboardHeight() {
+        val decorHeight = window.decorView.height
+        if (decorHeight <= 0) return
+        val visibleFrame = Rect()
+        window.decorView.getWindowVisibleDisplayFrame(visibleFrame)
+        val coveredPx = decorHeight - visibleFrame.height()
+        val newHeightPx = if (coveredPx > decorHeight * 0.15f) coveredPx.toFloat() else 0f
+        if (newHeightPx != legacyKeyboardHeightPx) {
+            legacyKeyboardHeightPx = newHeightPx
+            applyInsetsToWeb()
+        }
     }
 
     /**
@@ -1033,9 +1139,13 @@ class MainActivity : Activity(), SensorEventListener {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        // Kiosk behaviour: Back does not leave the app, it returns to the first page.
-        if (!hasWeb) return super.onBackPressed() // nothing to return to without the panel
-        web.evaluateJavascript("window.onAndroidBack && window.onAndroidBack()", null)
+        // Like any other app (2026-12-25): the web side closes whatever is open on top and reports whether it did
+        // (its own onAndroidBack, see main.js). Only once it has nothing left to close does Back leave the app —
+        // moveTaskToBack, not finish(), since this activity can also be set as the device's home screen.
+        if (!hasWeb || destroyed) { moveTaskToBack(true); return }
+        web.evaluateJavascript("window.onAndroidBack && window.onAndroidBack()") { result ->
+            if (backShouldLeaveApp(result) && !destroyed) moveTaskToBack(true)
+        }
     }
 
     /** #1035: keeps every count for [logLastRun], and logs it by kind each time it passes the next mark. */
@@ -1076,6 +1186,21 @@ class MainActivity : Activity(), SensorEventListener {
     @Deprecated("Uses the Activity result pattern already supported by this Activity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == CHAT_ATTACH_PICK_FILES || requestCode == CHAT_ATTACH_PICK_PHOTOS) {
+            if (resultCode != RESULT_OK) return
+            val uris = mutableListOf<android.net.Uri>()
+            data?.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(uris::add) }
+            if (uris.isEmpty()) data?.data?.let(uris::add)
+            handleChatAttachPicks(uris)
+            return
+        }
+        if (requestCode == CHAT_ATTACH_TAKE_PHOTO) {
+            val file = pendingCameraFile
+            pendingCameraFile = null
+            if (resultCode == RESULT_OK && file != null && file.isFile) handleChatAttachCameraFile(file)
+            else file?.delete()
+            return
+        }
         if (requestCode != FILE_ACCESS_PICK_TREE || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         try {
@@ -1098,6 +1223,11 @@ class MainActivity : Activity(), SensorEventListener {
         if (FileAccessPrefs.pruneLostPermissions(applicationContext) or FileAccessPrefs.outsidePermissionChanged(applicationContext))
             FileAccessService.foldersChanged(applicationContext) // also covers coming back from the all-files settings screen
         FileAccessService.sync(applicationContext)
+        // AI coding agent permission prompts reaching the phone while it is closed (Settings › General): always kept
+        // running, like the services above; Build.VERSION.SDK_INT >= 33 needs POST_NOTIFICATIONS to show anything.
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 3)
+        ApprovalNotifyService.sync(applicationContext)
         if (!hasWeb) return
         resumed = true
         AppUpdate.onPanelResumed() // back from the installer's dialog (#1274)
@@ -1129,11 +1259,112 @@ class MainActivity : Activity(), SensorEventListener {
             dictation.onPermission(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         if (requestCode == AndroidSpeechSttEngine.PERMISSION_REQUEST)
             (sttEngine as? AndroidSpeechSttEngine)?.onPermission(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        if (requestCode == SttSpeedTest.PERMISSION_REQUEST)
+            sttSpeedTest.onPermission(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        if (requestCode == TalkSession.PERMISSION_REQUEST)
+            talkSession.onPermission(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        if (requestCode == TalkSession.PERMISSION_REQUEST_VOICE_CHAT)
+            voiceChatListenSession.onPermission(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+    }
+
+    /** AUDIOFOCUS_LOSS from [AudioFocusGate]: the same voice-work cleanup as onPause's, minus the parts (link,
+     *  stream, sensors...) that have nothing to do with losing output focus to another app. */
+    private fun stopVoiceWorkOnFocusLoss() {
+        cancelHaVoiceRequests()
+        cancelVoiceChatRequests()
+        sttEngine?.cancel("")
+        ttsEngine?.stop()
+        dictation.cancel(0)
+        sttSpeedTest.cancel()
+        if (talkSessionLazy.isInitialized()) talkSession.cancel()
+        if (voiceChatListenSessionLazy.isInitialized()) voiceChatListenSession.cancel()
+        if (haVoiceTtsLazy.isInitialized()) haVoiceTts.stop()
     }
 
     private fun pushPhoneMedia(json: String) {
         if (destroyed || !hasWeb) return
         web.evaluateJavascript("window.onPhoneMedia && window.onPhoneMedia(${JSONObject.quote(json)})", null)
+    }
+
+    /** One event in a chat attachment's life (typed-chat.js's window.onChatAttachment): "picked" (name/size known,
+     *  upload starting), "uploading", "done" (id is the server's, for /api/chat's attachmentIds), "error",
+     *  "rejected" (too big, caught before any network call), "pick-failed" (no picker/camera app), "limit"
+     *  (skipped says how many of this pick went over the 10-file cap). */
+    private fun chatAttachEvent(event: String, localId: String = "", name: String = "", size: Long = 0,
+                                 id: String? = null, reason: String? = null, skipped: Int = 0) {
+        val json = JSONObject().put("event", event).put("localId", localId).put("name", name).put("size", size)
+        if (id != null) json.put("id", id)
+        if (reason != null) json.put("reason", reason)
+        if (skipped > 0) json.put("skipped", skipped)
+        runOnUiThread { if (!destroyed && hasWeb) web.evaluateJavascript("window.onChatAttachment && window.onChatAttachment(" + json.toString() + ")", null) }
+    }
+
+    private fun handleChatAttachPicks(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
+        val accepted = uris.take(pendingChatAttachMax)
+        val skipped = uris.size - accepted.size
+        if (skipped > 0) chatAttachEvent("limit", skipped = skipped)
+        for (uri in accepted) {
+            val resolved = ChatAttachmentBridge.resolve(applicationContext, uri)
+            startChatAttachUpload(resolved.name, resolved.size) { ChatAttachmentBridge.readCapped(applicationContext, uri) }
+        }
+    }
+
+    private fun handleChatAttachCameraFile(file: File) {
+        startChatAttachUpload(file.name, file.length()) {
+            try { file.inputStream().use { ChatAttachmentBridge.readCapped(it) } } finally { file.delete() }
+        }
+    }
+
+    /** Reports the pick at once (so the page can show a pending card right away), then reads and uploads off the
+     *  main thread. Each attachment gets its own short-lived AgentLink (not this activity's shared one), the same
+     *  reasoning FileAccessService's own separate AgentLink documents: several of these can run at once. */
+    private fun startChatAttachUpload(name: String, size: Long, read: () -> ByteArray?) {
+        val localId = java.util.UUID.randomUUID().toString()
+        if (size in 0..ChatAttachmentBridge.MAX_BYTES) chatAttachEvent("picked", localId, name, size)
+        else if (size > ChatAttachmentBridge.MAX_BYTES) { chatAttachEvent("rejected", localId, name, size, reason = "too-big"); return }
+        else chatAttachEvent("picked", localId, name, 0) // unknown size (-1): shown anyway, checked for real while reading
+        Thread({
+            val bytes = try { read() } catch (_: Exception) { null }
+            if (bytes == null) { chatAttachEvent("rejected", localId, name, size, reason = "too-big"); return@Thread }
+            uploadChatAttachmentBytes(localId, name, bytes)
+        }, "chat-attach-upload").start()
+    }
+
+    /** The actual network step, shared by a fresh pick and "Try again" (chatAttachRetry below) alike. Caches the
+     *  bytes under [localId] only while a retry is still possible (removed on success or on request). */
+    private fun uploadChatAttachmentBytes(localId: String, name: String, bytes: ByteArray) {
+        chatAttachEvent("uploading", localId, name, bytes.size.toLong())
+        val uploadLink = try { AgentLink(applicationContext) } catch (_: Exception) { null }
+        if (uploadLink == null) {
+            cacheChatAttachRetry(localId, name, bytes)
+            chatAttachEvent("error", localId, name, bytes.size.toLong(), reason = "relay_unreachable")
+            return
+        }
+        try {
+            val result = ChatAttachmentBridge.upload(uploadLink, name, bytes)
+            if (result.ok) {
+                chatAttachRetryCache.remove(localId)
+                chatAttachEvent("done", localId, result.name ?: name, result.size, id = result.id)
+            } else {
+                cacheChatAttachRetry(localId, name, bytes)
+                chatAttachEvent("error", localId, name, bytes.size.toLong(), reason = result.error)
+            }
+        } finally { try { uploadLink.close() } catch (_: Exception) {} }
+    }
+
+    private fun cacheChatAttachRetry(localId: String, name: String, bytes: ByteArray) {
+        var total = bytes.size.toLong()
+        for (v in chatAttachRetryCache.values) total += v.second.size
+        while (total > chatAttachRetryCacheMaxBytes && chatAttachRetryCache.isNotEmpty()) {
+            // ConcurrentHashMap.keys resolves to its own keySet() override, returning KeySetView - a class that
+            // does not exist below API 24 (minSdk 21) and so fails lintVitalRelease's NewApi check even though
+            // every method actually called on it (iteration) is also on the plain Map.keySet() below. Widening
+            // the static type to Map first keeps the call on the API-1 override instead.
+            val oldest = (chatAttachRetryCache as Map<String, Pair<String, ByteArray>>).keys.firstOrNull() ?: break
+            chatAttachRetryCache.remove(oldest)?.let { total -= it.second.size }
+        }
+        chatAttachRetryCache[localId] = name to bytes
     }
 
     override fun onPause() {
@@ -1150,7 +1381,11 @@ class MainActivity : Activity(), SensorEventListener {
         link.searchesAutomatically = false
         PhoneMediaMonitor.onChange = null
         dictation.cancel(0) // the microphone is never left open behind another app or a dark screen
+        sttSpeedTest.cancel()
+        if (talkSessionLazy.isInitialized()) talkSession.cancel()
+        if (voiceChatListenSessionLazy.isInitialized()) voiceChatListenSession.cancel()
         if (haVoiceTtsLazy.isInitialized()) haVoiceTts.stop()
+        AudioFocusGate.releaseAll(this) // the cancels/stops above are posted, not synchronous; drop the hold now rather than wait for them
         sensors?.unregisterListener(this)
         sensorHandler.removeCallbacks(lightFlush)
         stream.stop()
@@ -1183,7 +1418,12 @@ class MainActivity : Activity(), SensorEventListener {
         standbyProbes.shutdownNow()
         fdChecks.shutdownNow()
         dictation.cancel(0)
+        sttSpeedTest.cancel()
+        if (talkSessionLazy.isInitialized()) talkSession.cancel()
+        if (voiceChatListenSessionLazy.isInitialized()) voiceChatListenSession.cancel()
         if (haVoiceTtsLazy.isInitialized()) haVoiceTts.destroy()
+        AudioFocusGate.onLoss = null
+        AudioFocusGate.releaseAll(this)
         if (phoneAppsLazy.isInitialized()) phoneApps.close()
         if (appUpdateLazy.isInitialized()) { AppUpdate.onState = null; appUpdateLazy.value.close() }
         sensors?.unregisterListener(this)
@@ -1381,6 +1621,88 @@ class MainActivity : Activity(), SensorEventListener {
             if (!ok(key)) return
             FileAccessPrefs.remove(applicationContext, uri)
             FileAccessService.foldersChanged(applicationContext)
+        }
+
+        /** Typed chat's attach button: "Choose files" — any type, several at once. maxCount is how many more the
+         *  conversation can still take (10 total, see typed-chat.js); the OS picker itself has no such limit, so
+         *  anything past it is dropped in onActivityResult and the page is told how many ("limit" event). */
+        @JavascriptInterface
+        fun chatAttachPickFiles(key: String, maxCount: Int) {
+            if (!ok(key)) return
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                pendingChatAttachMax = maxCount.coerceAtLeast(1)
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), CHAT_ATTACH_PICK_FILES)
+                } catch (_: Exception) { chatAttachEvent("pick-failed") }
+            }
+        }
+
+        /** "Choose photos" — same picker, restricted to images; needs no runtime permission (it is the system
+         *  picker, not this app reading the media library itself). */
+        @JavascriptInterface
+        fun chatAttachPickPhotos(key: String, maxCount: Int) {
+            if (!ok(key)) return
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                pendingChatAttachMax = maxCount.coerceAtLeast(1)
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("image/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), CHAT_ATTACH_PICK_PHOTOS)
+                } catch (_: Exception) { chatAttachEvent("pick-failed") }
+            }
+        }
+
+        /** "Take photo" — the system camera app via ACTION_IMAGE_CAPTURE, so this app never asks for the CAMERA
+         *  permission itself. The photo lands in a private cache file this app's own FileProvider hands the
+         *  camera app write access to. */
+        @JavascriptInterface
+        fun chatAttachTakePhoto(key: String) {
+            if (!ok(key)) return
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                try {
+                    val dir = File(cacheDir, "chat-attach").apply { mkdirs() }
+                    val file = File(dir, "photo-${System.currentTimeMillis()}.jpg")
+                    val uri = androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
+                    val intent = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                        .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+                        .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    if (intent.resolveActivity(packageManager) == null) { chatAttachEvent("pick-failed"); return@runOnUiThread }
+                    pendingCameraFile = file
+                    startActivityForResult(intent, CHAT_ATTACH_TAKE_PHOTO)
+                } catch (_: Exception) { chatAttachEvent("pick-failed") }
+            }
+        }
+
+        /** "Try again" on a failed attachment: re-sends the bytes already read for it, so the owner does not have
+         *  to pick the same file a second time. Nothing to retry (cache evicted, or it never failed) answers with
+         *  its own "error" event the page already knows how to show. */
+        @JavascriptInterface
+        fun chatAttachRetry(key: String, localId: String) {
+            if (!ok(key)) return
+            val cached = chatAttachRetryCache[localId]
+            if (cached == null) { chatAttachEvent("error", localId, reason = "not-found"); return }
+            Thread({ uploadChatAttachmentBytes(localId, cached.first, cached.second) }, "chat-attach-retry").start()
+        }
+
+        /** The page dropped this attachment (✕ or it was sent/cleared): frees its retry bytes right away instead
+         *  of waiting for the cache's own size-based eviction. */
+        @JavascriptInterface
+        fun chatAttachForget(key: String, localId: String) {
+            if (ok(key)) chatAttachRetryCache.remove(localId)
+        }
+
+        /** The panel's own Allow/Deny/answer (decide() in main.js) was accepted by the agent: cancels that approval's
+         *  notification at once instead of leaving it to wait for the background watcher's stream (2026-12-25,
+         *  found after a notification outlived its own card inside the very app that had answered it). */
+        @JavascriptInterface
+        fun approvalAnswered(key: String, id: String) {
+            if (!ok(key)) return
+            ApprovalNotifyService.answered(applicationContext, id)
         }
 
         /** The phone's-music calls do nothing while its switch is off, keyed or not. */
@@ -1738,6 +2060,53 @@ class MainActivity : Activity(), SensorEventListener {
         fun cancelListening(key: String, id: Int) { if (ok(key) && id > 0) dictation.cancel(id) }
 
         /**
+         * The ha-voice widget's hidden "speech recognition speed test" screen (long-press the mic). Not on main.js's `bridge`
+         * allow-list — called directly as `Android.sttSpeedStart(...)`, like voice-chat.js's `native()` helper.
+         */
+        @JavascriptInterface
+        fun sttSpeedAvailable(key: String): Boolean = ok(key) && sttSpeedTest.available()
+
+        @JavascriptInterface
+        fun sttSpeedStart(key: String, mode: String, sentenceId: Int): Boolean =
+            ok(key) && sttSpeedTest.start(mode, sentenceId)
+
+        @JavascriptInterface
+        fun sttSpeedStop(key: String) { if (ok(key)) sttSpeedTest.stop() }
+
+        /**
+         * talk.js widget: hands-free Gemma voice conversation (2026-12-19). Not on main.js's `bridge`
+         * allow-list — called directly as `Android.talkStart(...)`, like sttSpeedStart above. Progress/result
+         * via window.onTalkEvent; see [TalkSession].
+         */
+        @JavascriptInterface
+        fun talkAvailable(key: String): Boolean = ok(key) && talkSession.available()
+
+        @JavascriptInterface
+        fun talkStart(key: String): Boolean = ok(key) && !destroyed && resumed && talkSession.start()
+
+        @JavascriptInterface
+        fun talkStop(key: String) { if (ok(key)) talkSession.stop() }
+
+        /**
+         * voice-chat.js's "in conversation" toggle (2026-12-20): the same mic/turn-end-listen-v2/barge-in loop as
+         * talkStart above, in [TalkSession.Mode.EXTERNAL] — see [voiceChatListenSession]. Recognized text
+         * arrives via window.onVoiceChatListenEvent kind "final"; voice-chat.js answers and speaks it through
+         * its own existing postVoiceChat/voiceSpeak bridge calls, then calls voiceChatListenSetSpeaking to keep
+         * this session's barge-in logic in sync with that reply being read aloud.
+         */
+        @JavascriptInterface
+        fun voiceChatListenAvailable(key: String): Boolean = ok(key) && voiceChatListenSession.available()
+
+        @JavascriptInterface
+        fun voiceChatListenStart(key: String): Boolean = ok(key) && !destroyed && resumed && voiceChatListenSession.start()
+
+        @JavascriptInterface
+        fun voiceChatListenStop(key: String) { if (ok(key)) voiceChatListenSession.stop() }
+
+        @JavascriptInterface
+        fun voiceChatListenSetSpeaking(key: String, speaking: Boolean) { if (ok(key)) voiceChatListenSession.setSpeaking(speaking) }
+
+        /**
          * Starts a feature-only JSON POST for the Home Assistant voice widget and returns immediately.
          * The result is delivered back to the panel with a unique request id after network I/O completes.
          */
@@ -1746,6 +2115,7 @@ class MainActivity : Activity(), SensorEventListener {
             if (!ok(key) || destroyed || !resumed ||
                 !HaVoiceRequest.accepted(requestId, pathAndQuery, body, timeout)) return false
 
+            if (haVoiceFocusHeld.compareAndSet(false, true)) AudioFocusGate.acquire(this@MainActivity, AudioFocusGate.Kind.TRANSIENT)
             return try {
                 synchronized(haVoiceRequestGate) {
                     val future = haVoiceExecutor.submit {
@@ -1784,12 +2154,15 @@ class MainActivity : Activity(), SensorEventListener {
                                         web.evaluateJavascript(script, null)
                                 }
                             }
+                        } finally {
+                            if (haVoiceFocusHeld.compareAndSet(true, false)) AudioFocusGate.release(this@MainActivity)
                         }
                     }
                     haVoiceRequests[requestId] = future
                 }
                 true
             } catch (_: RejectedExecutionException) {
+                if (haVoiceFocusHeld.compareAndSet(true, false)) AudioFocusGate.release(this@MainActivity)
                 false
             }
         }
@@ -1965,6 +2338,12 @@ class MainActivity : Activity(), SensorEventListener {
                     deliverVoiceTts(utteranceId.toString(), "error", VoiceTtsFactoryError.lastReason ?: "Unknown engine", "", 0L)
                     return@execute
                 }
+                // Rewired on every call, not just when currentTtsEngine() creates the engine: TalkSession
+                // (talk.js) shares this same cached engine for its own hands-free loop and rewires it to
+                // itself while a conversation runs, so voiceSpeak must always re-claim it before use too.
+                wireTtsCallback(engine) { uid, kind, error, engineId, msToFirstSoundMs ->
+                    deliverVoiceTts(uid, kind, error, engineId, msToFirstSoundMs)
+                }
                 if (!engine.prepare()) {
                     deliverVoiceTts(utteranceId.toString(), "error", "Could not prepare text-to-speech", engine.id, 0L)
                     return@execute
@@ -1988,6 +2367,7 @@ class MainActivity : Activity(), SensorEventListener {
         @JavascriptInterface
         fun postVoiceChat(key: String, requestId: Int, path: String, bodyJson: String, timeoutMs: Int): Boolean {
             if (!ok(key) || destroyed || !resumed || !VoiceChatRequest.accepted(requestId, path, bodyJson, timeoutMs)) return false
+            if (voiceChatFocusHeld.compareAndSet(false, true)) AudioFocusGate.acquire(this@MainActivity, AudioFocusGate.Kind.TRANSIENT)
             return try {
                 synchronized(voiceChatRequestGate) {
                     val startedAtNanos = System.nanoTime()
@@ -2019,12 +2399,15 @@ class MainActivity : Activity(), SensorEventListener {
                                 val script = VoiceChatRequest.resultScript(requestId, 0, "", ms)
                                 runOnUiThread { if (!destroyed && resumed && hasWeb) web.evaluateJavascript(script, null) }
                             }
+                        } finally {
+                            if (voiceChatFocusHeld.compareAndSet(true, false)) AudioFocusGate.release(this@MainActivity)
                         }
                     }
                     voiceChatRequests[requestId] = future
                 }
                 true
             } catch (_: RejectedExecutionException) {
+                if (voiceChatFocusHeld.compareAndSet(true, false)) AudioFocusGate.release(this@MainActivity)
                 false
             }
         }
@@ -2041,6 +2424,9 @@ class MainActivity : Activity(), SensorEventListener {
     companion object {
         private const val FILE_ACCESS_PICK_TREE = 7301
         private const val FILE_ACCESS_OUTSIDE_PERMISSION = 7302
+        private const val CHAT_ATTACH_PICK_FILES = 7310
+        private const val CHAT_ATTACH_PICK_PHOTOS = 7311
+        private const val CHAT_ATTACH_TAKE_PHOTO = 7312
         private const val ASSET_HOST = "appassets.androidplatform.net"
         private const val PANEL_ORIGIN = "http://$ASSET_HOST"
         private const val STORAGE_MOVED = "storage-moved-to-http"

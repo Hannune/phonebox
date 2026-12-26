@@ -584,6 +584,16 @@ public class ConfigTests
         Assert.True(display.GetProperty("confirmHighRiskSecondTap").GetBoolean());
     }
 
+    // 2026-12-24: notify the phone even while PhoneBox is closed, on by default, round-trips through ToPublic
+    [Fact]
+    public void NotifyWhenClosedDefaultsOnAndIsPublic()
+    {
+        Assert.True(Load("{}").Display.NotifyWhenClosed);
+        Assert.False(Load("""{ "display": { "notifyWhenClosed": false } }""").Display.NotifyWhenClosed);
+        var display = JsonSerializer.SerializeToElement(Load("{}").ToPublic(), ConfigStore.WriteOpts).GetProperty("display");
+        Assert.True(display.GetProperty("notifyWhenClosed").GetBoolean());
+    }
+
     [Fact]
     public void TemplatesExpandIntoWidgets()
     {

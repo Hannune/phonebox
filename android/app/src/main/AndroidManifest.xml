@@ -56,7 +56,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="PhoneBox"
+        android:label="@string/app_name"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
         android:localeConfig="@xml/locales_config"
@@ -67,17 +67,30 @@
              be granted to an installed app, so no other app on the phone can read it. -->
         <provider
             android:name=".UsbKeyProvider"
-            android:authorities="net.oxog.phonebox.deskpanel.usb"
+            android:authorities="${applicationId}.usb"
             android:exported="true"
             android:readPermission="android.permission.DUMP"
             android:writePermission="android.permission.DUMP" />
+
+        <!-- Typed chat's "Take photo" button: hands the system camera app write access to one cache file,
+             nothing else (see res/xml/chat_attach_paths.xml). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/chat_attach_paths" />
+        </provider>
 
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
             android:exported="true"
             android:launchMode="singleTask"
-            android:screenOrientation="sensorLandscape">
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustNothing">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -197,6 +210,15 @@
                 android:value="Shares files in folders selected by the user with the paired computer" />
         </service>
 
+        <service
+            android:name=".ApprovalNotifyService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps AI coding agent permission prompts reaching the phone while PhoneBox is closed" />
+        </service>
+
         <!-- Phone bridge notifications: sees the phone's notifications to show them on the Mac. Disabled until the notification
              switch is on (BridgeEntryPoints), so it is not in the system's Notification access list for anyone else. -->
         <service
@@ -215,6 +237,14 @@
 
         <!-- Disabled until Phone bridge is turned on (BridgeEntryPoints): for everyone else the app does not start at boot. -->
         <receiver android:name=".BridgeBootReceiver" android:enabled="false" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- AI coding agent permission prompts reaching the phone while it is closed: always enabled, unlike
+             BridgeBootReceiver above, since this does not depend on any Phone bridge switch. -->
+        <receiver android:name=".ApprovalNotifyBootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>

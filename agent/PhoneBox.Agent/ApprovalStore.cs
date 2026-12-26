@@ -36,10 +36,19 @@ public sealed record ApprovalOption(string Value, string Label, string? Descript
 /// phone shows Allow / Deny and posts the decision back. If no phone is around, or nobody answers in time, the request
 /// ends without a decision and the coding agent asks in its normal UI as usual.
 /// </summary>
-public sealed class ApprovalStore(PushStore events, ILogger<ApprovalStore> log, ConfigStore? config = null)
+public sealed class ApprovalStore(PushStore events, ILogger<ApprovalStore> log, ConfigStore? config = null, ApprovalHistoryStore? history = null)
 {
     private readonly TimeProvider _clock = TimeProvider.System;
-    internal ApprovalStore(PushStore events, ILogger<ApprovalStore> log, TimeProvider clock, ConfigStore? config = null) : this(events, log, config) => _clock = clock;
+    internal ApprovalStore(PushStore events, ILogger<ApprovalStore> log, TimeProvider clock, ConfigStore? config = null, ApprovalHistoryStore? history = null)
+        : this(events, log, config, history) => _clock = clock;
+
+    /// <summary>The last finished requests (allowed, denied, timed out, phone not around, or answered on the
+    /// computer first), for the phone's "past requests" screen. Empty when no history store was given (older
+    /// callers, tests).</summary>
+    public IReadOnlyList<ApprovalHistoryEntry> History() => history?.Snapshot() ?? [];
+
+    private void Record(Approval a, string outcome) =>
+        history?.Add(new ApprovalHistoryEntry(a.Id, _clock.GetUtcNow().ToUnixTimeMilliseconds(), a.Source, a.Project, a.Tool, a.Description, a.Detail, outcome));
 
     private sealed record Pending(Approval Approval, TaskCompletionSource<string?> Decision);
     private readonly ConcurrentDictionary<string, Pending> _pending = new();
@@ -92,15 +101,24 @@ public sealed class ApprovalStore(PushStore events, ILogger<ApprovalStore> log, 
 
     public async Task<string?> AskAsync(Approval a, CancellationToken aborted)
     {
-        if (!PhoneConnected)
+        var seen = Interlocked.Read(ref PhoneLastSeen);
+        if (seen == 0 && !(config?.Get().Lan.EverPaired ?? false))
         {
-            // said in the log: a prompt that never reaches the phone is otherwise invisible (#497)
-            var seen = Interlocked.Read(ref PhoneLastSeen);
-            Skipped(a.Source, seen == 0 ? "the phone has not been seen since the agent started"
-                : $"the phone was last seen {Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - seen) / 1000} s ago");
+            // No phone has ever paired with this agent (not even before this restart, see ConfigStore.MarkEverPaired):
+            // waiting for the countdown would only hold up the terminal/IDE for nothing, so this is the one case left
+            // to it right away (#497).
+            Skipped(a.Source, "the phone has not been seen since the agent started");
+            Record(a, "disconnected");
             return null;
         }
-        if (a.ExpiresAt <= _clock.GetUtcNow().ToUnixTimeMilliseconds()) return null;
+        if (!PhoneConnected)
+            // A phone that has paired before but is not polling right now (off, asleep, no network) still gets a
+            // card below that waits out the full countdown (2026-12-25): Snapshot() does not filter by connection,
+            // so the moment it reconnects and polls, this shows up there (and in a missed-notification badge) to be
+            // answered late, instead of silently handing the one chance to the computer the moment it happened to drop.
+            Skipped(a.Source, seen == 0 ? "a paired phone has not been seen since this agent start (restart, or a connection drop since)"
+                : $"the phone was last seen {Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - seen) / 1000} s ago");
+        if (a.ExpiresAt <= _clock.GetUtcNow().ToUnixTimeMilliseconds()) { Record(a, "timeout"); return null; }
         var pending = new Pending(a, new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously));
         _pending[a.Id] = pending;
         events.Emit("approval", JsonSerializer.SerializeToElement(new { id = a.Id }));
@@ -111,16 +129,33 @@ public sealed class ApprovalStore(PushStore events, ILogger<ApprovalStore> log, 
         log.LogInformation("approval {Id}: {Tool} in {Project} sent to the phone", a.Id, a.Tool, loggedProject);
         try
         {
-            // exactly the time left: Decide refuses an answer from the expiry on, so waiting longer only delays the terminal
-            var timeout = TimeSpan.FromMilliseconds(Math.Max(0, a.ExpiresAt - _clock.GetUtcNow().ToUnixTimeMilliseconds()));
+            // exactly the time left: Decide refuses an answer from the expiry on, so waiting longer only delays the terminal.
+            // Task.Delay's own timer caps out at Int32.MaxValue ms (~24.8 days, far short of a no-limit card's ten
+            // years, see ClaudeHook.NoLimitMs): past that it throws ArgumentOutOfRangeException synchronously, which
+            // this try/catch does not catch — the finally still runs and removes the card the moment it was added,
+            // so the phone never even gets to see it (2026-12-25, caught by OpenCodeApprovalsTests before release).
+            // Timeout.InfiniteTimeSpan waits with no timer of its own at all, cancelled only by aborted, which is the
+            // actual behavior a card this far out should have anyway.
+            var remainingMs = Math.Max(0, a.ExpiresAt - _clock.GetUtcNow().ToUnixTimeMilliseconds());
+            var timeout = remainingMs > int.MaxValue ? Timeout.InfiniteTimeSpan : TimeSpan.FromMilliseconds(remainingMs);
             // The hook process goes away when the user answers in the terminal; that cancels the request here.
             await Task.WhenAny(pending.Decision.Task, Task.Delay(timeout, aborted));
             // The decision task is the one outcome: a timeout or cancel closes it with null, so a Decide that loses
             // the race reports false; a Decide that won before this line is returned even though the wait ended.
-            pending.Decision.TrySetResult(null);
+            // WhenAny does not throw just because the Delay task it was racing ended up Canceled, so aborted firing
+            // (the hook's connection ending, with no limit having a real deadline to blame it on) lands here too:
+            // tell it apart from a genuine timeout, or every no-limit card a dropped connection ever ends would be
+            // misfiled as "timed out" (there was never a timer to run out, see ClaudeHook.NoLimitMs) instead of
+            // "withdrawn" the same as the catch below (2026-12-25).
+            if (pending.Decision.TrySetResult(null)) Record(a, aborted.IsCancellationRequested ? "withdrawn" : "timeout");
             return await pending.Decision.Task;
         }
-        catch (OperationCanceledException) { pending.Decision.TrySetResult(null); return null; }
+        catch (OperationCanceledException)
+        {
+            // the hook process going away (the user answered in the terminal) races the same way Decide/Withdraw do
+            if (pending.Decision.TrySetResult(null)) Record(a, "withdrawn");
+            return null;
+        }
         finally
         {
             // Only this ask's own pending entry goes: a withdrawn offer whose id was re-offered in the meantime
@@ -149,6 +184,7 @@ public sealed class ApprovalStore(PushStore events, ILogger<ApprovalStore> log, 
             // reads "skip"
             if (!p.Decision.TrySetResult(null)) return false;
             log.LogInformation("approval {Id}: {Decision} from the phone", id, decision);
+            Record(a, "answered");
             return true;
         }
         if (a.Kind == "question")
@@ -182,6 +218,7 @@ public sealed class ApprovalStore(PushStore events, ILogger<ApprovalStore> log, 
         // accepted only if it wins against the timeout and the cancel (see AskAsync), and only then logged as such
         if (!p.Decision.TrySetResult(result)) return false;
         log.LogInformation("approval {Id}: {Decision} from the phone", id, decision);
+        Record(a, result switch { "deny" => "deny", "allow" or "always" => "allow", _ => "answered" });
         return true;
     }
 
@@ -203,6 +240,7 @@ public sealed class ApprovalStore(PushStore events, ILogger<ApprovalStore> log, 
             if (!p.Decision.TrySetResult(null)) continue;
             n++;
             log.LogInformation("approval {Id}: answered on the computer, removed from the phone", a.Id);
+            Record(a, "withdrawn");
         }
         return n;
     }

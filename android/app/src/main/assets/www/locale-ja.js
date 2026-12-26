@@ -147,6 +147,7 @@ window.PhoneBoxLocaleData = Object.assign(window.PhoneBoxLocaleData || {}, {
       "panel.answerInTerminal": "PCのターミナルで返信",
       "panel.askedInTerminalIn": "それ以外は {time} のターミナルで 聞かれます",
       "panel.askingInTerminal": "ターミナルで聞いてるんだ",
+      "panel.waitingSince": "返事待ち · {time} に受信",
       "panel.questionWaiting": "質問はターミナルで待っています",
       "panel.allowedTool": "許可: {tool}",
       "panel.deniedTool": "拒否:{tool}",

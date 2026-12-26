@@ -18,6 +18,7 @@ import java.text.Normalizer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.ln
@@ -56,6 +57,10 @@ class SupertonicTts(private val context: Context) : VoiceTtsEngine {
     @Volatile private var stopped = false
     @Volatile private var ready = false
     @Volatile private var lastError: String = ""
+    private val focusHeld = AtomicBoolean(false)
+
+    private fun takeFocus() { if (focusHeld.compareAndSet(false, true)) AudioFocusGate.acquire(context, AudioFocusGate.Kind.TRANSIENT) }
+    private fun dropFocus() { if (focusHeld.compareAndSet(true, false)) AudioFocusGate.release(context) }
 
     private var env: OrtEnvironment? = null
     private var durationSession: OrtSession? = null
@@ -131,10 +136,13 @@ class SupertonicTts(private val context: Context) : VoiceTtsEngine {
                 val wav = synthesize(clean)
                 if (stopped) return@execute
                 val ms = (System.nanoTime() - startNanos) / 1_000_000L
+                takeFocus()
                 main.post { callback(utteranceId, "start", "", id, ms) }
                 playAndWaitUnlessStopped(wav)
+                dropFocus()
                 if (!stopped) main.post { callback(utteranceId, "done", "", id, 0L) }
             } catch (e: Exception) {
+                dropFocus()
                 if (!stopped) main.post { callback(utteranceId, "error", e.message ?: "Supertonic 2 synthesis error", id, 0L) }
             }
         }
@@ -255,10 +263,12 @@ class SupertonicTts(private val context: Context) : VoiceTtsEngine {
     override fun stop() {
         stopped = true
         audioTrack?.let { try { it.stop() } catch (_: Exception) {} }
+        dropFocus()
     }
 
     override fun release() {
         stop()
+        dropFocus()
         worker.execute {
             durationSession?.close(); textEncoderSession?.close()
             vectorEstimatorSession?.close(); vocoderSession?.close()

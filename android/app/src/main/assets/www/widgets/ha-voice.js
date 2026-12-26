@@ -1,6 +1,53 @@
-import { API, PANEL_HEADERS, bridge, curPage, h, haptic, icon, pages, t } from '../main.js';
+import { API, PANEL_HEADERS, bridge, curPage, h, haptic, icon, pages, store, t } from '../main.js';
 import { W } from '../registry.js';
 import { dictationErrors, dictationSessions } from './dictation-session.js';
+
+// --- hidden "speech recognition speed test" screen (2026-12-19 spec): long-press the mic to open it. Not on main.js's
+// `bridge` allow-list — calls the native sttSpeed* methods directly, the same way voice-chat.js's `native()`
+// helper does, since this is a diagnostic screen and not part of the normal Home Assistant voice flow.
+const sttSpeedNative = (method, ...args) => {
+  if (typeof Android === 'undefined' || !window.__phoneboxKey || typeof Android[method] !== 'function') return null;
+  try { return Android[method](window.__phoneboxKey, ...args); } catch (_) { return null; }
+};
+const SV_HOLD_MS = 700;
+const SV_SENTENCES = [
+  'Tell me today\'s schedule',
+  'What time is it right now',
+  'Check the report I sent yesterday for any wrong numbers and tell me',
+  'If there\'s somewhere I need to stop before going to the office tomorrow morning, list it in order',
+  'So what I was trying to say was uh (pause over 1 second) let\'s move that meeting to next week',
+];
+const SV_ROWS = [
+  { mode: 'A', net: 'wifi', label: 'A · Wi-Fi' },
+  { mode: 'A', net: 'cellular', label: 'A · Cellular' },
+  { mode: 'B', net: 'wifi', label: 'B · Wi-Fi' },
+  { mode: 'B', net: 'cellular', label: 'B · Cellular' },
+];
+const SV_STATE_KEY = 'sttSpeedProgress';
+const svRowKey = (mode, net) => `${mode}:${net === 'wifi' ? 'wifi' : 'cellular'}`;
+
+function svLoadState() {
+  const saved = store.get(SV_STATE_KEY, null);
+  const done = {};
+  for (const row of SV_ROWS) done[svRowKey(row.mode, row.net)] = [false, false, false, false, false];
+  if (saved && typeof saved === 'object') {
+    for (const key of Object.keys(done)) {
+      const arr = Array.isArray(saved.done?.[key]) ? saved.done[key] : null;
+      if (arr) for (let i = 0; i < 5; i++) done[key][i] = arr[i] === true;
+    }
+  }
+  const sentenceIndex = Number.isInteger(saved?.sentenceIndex) && saved.sentenceIndex >= 1 && saved.sentenceIndex <= 5
+    ? saved.sentenceIndex : 1;
+  return { done, sentenceIndex };
+}
+function svSaveState(state) {
+  store.set(SV_STATE_KEY, state);
+}
+
+const svOnEventHandlers = new Set();
+window.onSttSpeedEvent = (r) => {
+  for (const fn of [...svOnEventHandlers]) fn(r || {});
+};
 
 // Tap-to-talk for Home Assistant: the existing Android Dictation recognizer provides one-shot STT.
 const MAX_CHARS = 1000;
@@ -38,6 +85,136 @@ W['ha-voice'] = {
     const note = h('div', 'dc-note');
     box.append(mic, said, note);
     note.textContent = '';
+
+    // --- "speech recognition speed test" screen: same box, swapped in for mic/said/note while open --------------------
+    const svClose = h('button', 'sv-close', icon('x'));
+    svClose.type = 'button';
+    svClose.setAttribute('aria-label', 'Close');
+    const svSentence = h('div', 'sv-sentence');
+    const svGrid = h('div', 'sv-grid');
+    const svModeA = h('button', 'tbw-btn2', 'Mode A');
+    svModeA.type = 'button';
+    const svModeB = h('button', 'tbw-btn2', 'Mode B');
+    svModeB.type = 'button';
+    const svStop = h('button', 'tbw-btn2 danger', 'Stop');
+    svStop.type = 'button';
+    svStop.hidden = true;
+    const svBar = h('div', 'tbw-actions', svModeA, svModeB, svStop);
+    const svStatus = h('div', 'sv-status');
+    const svResult = h('div', 'dc-note sv-result');
+    const svView = h('div', 'sv-view', svClose, svSentence, svGrid, svBar, svStatus, svResult);
+    svView.hidden = true;
+    box.append(svView);
+
+    let svOpen = false;
+    let svRunning = false;
+    let svState = svLoadState();
+
+    function svCellLabel(row, col) {
+      return svState.done[svRowKey(row.mode, row.net)][col] ? '✓' : String(col + 1);
+    }
+    function svRenderGrid() {
+      const rows = SV_ROWS.map((row) => {
+        const cells = [0, 1, 2, 3, 4].map((col) => {
+          const done = svState.done[svRowKey(row.mode, row.net)][col];
+          const cur = !done && col === svState.sentenceIndex - 1;
+          const cell = h('div', 'sv-cell' + (done ? ' done' : '') + (cur ? ' cur' : ''), svCellLabel(row, col));
+          return cell;
+        });
+        return h('div', 'sv-row', h('div', 'sv-rowlabel', row.label), ...cells);
+      });
+      svGrid.replaceChildren(...rows);
+    }
+    function svRenderSentence() {
+      svSentence.textContent = `${svState.sentenceIndex}. ${SV_SENTENCES[svState.sentenceIndex - 1]}`;
+    }
+    function svRender() {
+      svRenderSentence();
+      svRenderGrid();
+      svModeA.disabled = svRunning;
+      svModeB.disabled = svRunning;
+      svStop.hidden = !svRunning;
+    }
+
+    function svOpenView() {
+      svOpen = true;
+      mic.hidden = true; said.hidden = true; note.hidden = true;
+      svView.hidden = false;
+      svStatus.textContent = '';
+      svResult.textContent = '';
+      svRender();
+      refreshWatch();
+    }
+    function svCloseView() {
+      svOpen = false;
+      if (svRunning) { sttSpeedNative('sttSpeedStop'); svRunning = false; }
+      svView.hidden = true;
+      mic.hidden = false; said.hidden = false; note.hidden = false;
+      refreshWatch();
+    }
+
+    function svStart(mode) {
+      if (svRunning) return;
+      if (sttSpeedNative('sttSpeedAvailable') !== true) {
+        svStatus.textContent = 'This phone does not support speech recognition';
+        return;
+      }
+      haptic();
+      svRunning = true;
+      svStatus.textContent = 'Listening…';
+      svResult.textContent = '';
+      svRender();
+      refreshWatch();
+      const started = sttSpeedNative('sttSpeedStart', mode, svState.sentenceIndex);
+      if (started !== true) {
+        // a permission prompt just went up, or nothing started: wait for a native event, but don't look stuck
+        svStatus.textContent = 'Please check microphone permission';
+      }
+    }
+
+    function svHandleEvent(r) {
+      if (!svOpen) return;
+      if (r.kind === 'listening') {
+        svStatus.textContent = 'Listening…';
+      } else if (r.kind === 'stt_final') {
+        svStatus.textContent = `Transcribed: ${r.text || ''}\nRequesting verdict…`;
+      } else if (r.kind === 'done') {
+        svRunning = false;
+        const key = svRowKey(r.mode, r.net);
+        if (svState.done[key]) {
+          svState.done[key][svState.sentenceIndex - 1] = true;
+          svState.sentenceIndex = (svState.sentenceIndex % 5) + 1;
+          svSaveState(svState);
+        }
+        const secs = Number.isFinite(r.latencyMs) ? (r.latencyMs / 1000).toFixed(1) : '-';
+        svResult.textContent = `Transcribed: ${r.text || ''}\nVerdict: ${r.verdict || ''}\n${secs}s from stop to verdict`;
+        svStatus.textContent = '';
+        svRender();
+        refreshWatch();
+      } else if (r.kind === 'error') {
+        svRunning = false;
+        svStatus.textContent = '';
+        svResult.textContent = r.message || 'An error occurred';
+        refreshWatch();
+        svRender();
+      }
+    }
+    svOnEventHandlers.add(svHandleEvent);
+
+    svClose.onclick = () => { haptic(); svCloseView(); };
+    svModeA.onclick = () => svStart('A');
+    svModeB.onclick = () => svStart('B');
+    svStop.onclick = () => { haptic(); sttSpeedNative('sttSpeedStop'); };
+
+    let svHoldTimer = 0;
+    let svHeld = false;
+    mic.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      svHeld = false;
+      svHoldTimer = setTimeout(() => { svHeld = true; svHoldTimer = 0; haptic(); svOpenView(); }, SV_HOLD_MS);
+    });
+    const svCancelHold = () => { if (svHoldTimer) { clearTimeout(svHoldTimer); svHoldTimer = 0; } };
+    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) mic.addEventListener(ev, svCancelHold);
 
     let alive = true;
     let session = 0;
@@ -80,7 +257,7 @@ W['ha-voice'] = {
     };
 
     const refreshWatch = () => {
-      const active = alive && (session || processing || speechActive);
+      const active = alive && (session || processing || speechActive || svOpen || svRunning);
       if (active && !watch) watch = setInterval(guard, 500);
       else if (!active && watch) { clearInterval(watch); watch = 0; }
     };
@@ -111,6 +288,7 @@ W['ha-voice'] = {
     };
     const guard = () => {
       if (visible()) { refreshWatch(); return; }
+      if (svOpen) svCloseView();
       if (session) {
         bridge.cancelListening(session);
         endListening();
@@ -349,6 +527,7 @@ W['ha-voice'] = {
     }
 
     mic.onclick = () => {
+      if (svHeld) { svHeld = false; return; }
       haptic();
       if (o.control !== true) {
         clearTemporaryResponse();
@@ -377,7 +556,10 @@ W['ha-voice'] = {
     if (!can) mic.setAttribute('aria-description', t('w.haVoice.update'));
 
     return {
-      update() { guard(); },
+      update() {
+        guard();
+        if (svOpen && !visible()) svCloseView();
+      },
       destroy() {
         alive = false;
         if (session) {
@@ -391,6 +573,9 @@ W['ha-voice'] = {
         haVoiceSpeechHandlers.delete(speechChanged);
         if (watch) clearInterval(watch);
         watch = 0;
+        svCancelHold();
+        if (svOpen) svCloseView();
+        svOnEventHandlers.delete(svHandleEvent);
       },
     };
   },

@@ -31,10 +31,12 @@ public sealed class VoiceChatRelay(ConfigStore config, ILogger<VoiceChatRelay> l
     private const string BadAnswer = "relay_bad_answer";
 
     /// <summary>
-    /// Sends the phone's newly recognized text (unmodified) to the configured relay and returns its short
-    /// acknowledgement, an optional task id and an optional full-text answer.
+    /// Sends the phone's newly recognized text (unmodified), together with as much of its own conversation history
+    /// as it sent, to the configured relay and returns its short acknowledgement, an optional task id and an
+    /// optional full-text answer.
     /// </summary>
-    public async Task<VoiceChatRelayResult> RelayAsync(string? text, string? sttEngine, string? ttsEngine, CancellationToken ct)
+    public async Task<VoiceChatRelayResult> RelayAsync(string? text, string? sttEngine, string? ttsEngine,
+        IReadOnlyList<VoiceChatTurn>? history, CancellationToken ct)
     {
         var cfg = config.Get().VoiceChat;
         var spoken = text ?? "";
@@ -45,11 +47,22 @@ public sealed class VoiceChatRelay(ConfigStore config, ILogger<VoiceChatRelay> l
             || baseUri.Scheme is not ("http" or "https"))
             return new(403, "relay_disabled", Outcome: "disabled");
 
+        // taskId is left out entirely for a history entry that never had one (an older phone app, or a turn that
+        // never came from a relay task), rather than sent as null, so the relay's own schema does not have to
+        // special-case it.
+        var historyPayload = (history ?? [])
+            .Where(t => t.Role is "user" or "assistant" && !string.IsNullOrWhiteSpace(t.Text))
+            .Select(t => t.TaskId is null
+                ? (object)new { role = t.Role, text = t.Text }
+                : new { role = t.Role, text = t.Text, taskId = t.TaskId })
+            .ToList();
+
         var payload = new
         {
             text = spoken,
             sttEngine,
             ttsEngine,
+            history = historyPayload,
             phoneTs = DateTimeOffset.UtcNow.ToString("O"),
         };
 
@@ -58,6 +71,7 @@ public sealed class VoiceChatRelay(ConfigStore config, ILogger<VoiceChatRelay> l
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, "relay/say"));
             req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+            if (TurnEndTicket.Issue(DateTimeOffset.UtcNow) is { } ticket) req.Headers.Add("X-Ticket", ticket);
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(cfg.RelayTimeoutSeconds, 1, 600)));

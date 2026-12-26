@@ -219,6 +219,19 @@ public static class Lan
         // than PushStore keeps events for; read-only, and the only thing it hands back is the phone's own recent
         // voice-chat replies (see VoiceChatSayStore.cs). /api/voicechat/say (posting a new one in) stays loopback-only.
         || path == "/api/voicechat/say/recent"
+        // Task buttons: list, add, edit, delete and run (the prompt and workspace of each are set on the phone itself,
+        // same trust level as the widgets above). /api/tasks/run forwards to the outside relay the same way
+        // /api/voicechat/relay does.
+        || path == "/api/tasks" || path == "/api/tasks/update" || path == "/api/tasks/delete" || path == "/api/tasks/run"
+        // Typed chat (no workspace, no task button): the phone's typed text forwarded to the outside relay, same
+        // reasoning as /api/voicechat above.
+        || path == "/api/chat"
+        // Typed chat and task buttons' own backfill, same reasoning as /api/voicechat/say/recent above.
+        || path == "/api/chat/say/recent"
+        // Typed chat's folder picker: folder names only, read-only, same reasoning as /api/chat above.
+        || path == "/api/chat/workspaces"
+        // The outside relay's activity feed (workers and automations currently running), forwarded read-only.
+        || path == "/api/activity"
         // the Synced lyrics widget: the playing track's lyrics (LRCLIB is asked only for a widget with its lookup on)
         || path == "/api/lyrics" || path == "/api/wallpaper" || path == "/api/font" || path == "/api/llamaswap"
         // the Pet widget's characters: a character's frame list and its PNG frames (read-only, <config dir>/pets); the
@@ -261,7 +274,7 @@ public static class Lan
         // the Steam library widget: the list of installed games, an installed game's cover (the tiles' <img>), and starting a
         // game (off unless the asking widget, on an enabled page, allows it). /api/steam/games, the settings page's picker, stays local.
         || path == "/api/steam/library" || path == "/api/steam/cover" || path == "/api/steam/launch"
-      || path.StartsWithSegments("/api/widget") || path.StartsWithSegments("/api/calendar") || path.StartsWithSegments("/api/feeds") || path.StartsWithSegments("/api/photos") || path == "/api/camera" || path == "/api/spectrum" || path.StartsWithSegments("/api/docker") || path.StartsWithSegments("/api/obs") || path.StartsWithSegments("/api/discord") || path == "/api/steam" || path == "/api/steam/avatar" || path == "/api/slack" || path == "/api/slack/refresh" || path.StartsWithSegments("/api/batteries") || path.StartsWithSegments("/api/clipboard") || path.StartsWithSegments("/api/ha/states") || path.StartsWithSegments("/api/ha/toggle") || path.StartsWithSegments("/api/approvals") || path.StartsWithSegments("/api/rules/pause") || path.StartsWithSegments("/api/phone/battery") || path.StartsWithSegments("/api/stream") || path.StartsWithSegments("/api/trackpad") || path == "/api/pair/claim" || path == "/api/wake/macs" || path == "/api/bridge/clipboard" || path == "/api/bridge/stream" || path == "/api/bridge/notification" || IsWebhook(path) || path.StartsWithSegments("/api/phone/files/up");
+      || path.StartsWithSegments("/api/widget") || path.StartsWithSegments("/api/calendar") || path.StartsWithSegments("/api/feeds") || path.StartsWithSegments("/api/photos") || path == "/api/camera" || path == "/api/spectrum" || path.StartsWithSegments("/api/docker") || path.StartsWithSegments("/api/obs") || path.StartsWithSegments("/api/discord") || path == "/api/steam" || path == "/api/steam/avatar" || path == "/api/slack" || path == "/api/slack/refresh" || path.StartsWithSegments("/api/batteries") || path.StartsWithSegments("/api/clipboard") || path.StartsWithSegments("/api/ha/states") || path.StartsWithSegments("/api/ha/toggle") || path.StartsWithSegments("/api/approvals") || path.StartsWithSegments("/api/rules/pause") || path.StartsWithSegments("/api/phone/battery") || path.StartsWithSegments("/api/stream") || path.StartsWithSegments("/api/trackpad") || path == "/api/pair/claim" || path == "/api/wake/macs" || path == "/api/bridge/clipboard" || path == "/api/bridge/stream" || path == "/api/bridge/notification" || path == "/api/bridge/turn-end-ticket" || IsWebhook(path) || path.StartsWithSegments("/api/phone/files/up");
 
     /// <summary>
     /// The one Wi-Fi path that needs no key: a phone pairing without USB trades a one-time code for it (see

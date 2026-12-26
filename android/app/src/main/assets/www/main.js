@@ -39,6 +39,10 @@ import './widgets/phoneapps.js';
 import './widgets/ha-voice.js';
 import './widgets/phone-files.js';
 import { pushVoiceChatSay, fetchVoiceChatSayBackfill } from './widgets/voice-chat.js';
+import './widgets/talk.js';
+import './widgets/task-buttons.js';
+import './widgets/activity-list.js';
+import { pushChatSay, fetchChatSayBackfill } from './widgets/typed-chat.js';
 
 // PhoneBox desk panel. Pages are grids of widgets, designed in the agent's settings page.
 // A phone is 12 × 6. A tablet keeps the 12 columns and adds rows, so the page holds more widgets.
@@ -87,7 +91,8 @@ export const $ = (id) => document.getElementById(id);
 // the panel's own frames receive (MainActivity.bridgeKey). This wrapper adds it.
 const BRIDGE = ['battery', 'buzz', 'buzzAtStrength', 'haptic', 'is24Hour', 'pcs', 'connectionSettings', 'selectPc', 'forgetPc', 'setBrightness', 'setHomeScreen', 'setOrientation', 'setSystemBars',
   'setPinned', 'setVolumeKeys', 'setStandby', 'setLanguage', 'transport', 'sensors', 'version', 'canListen', 'listen', 'stopListening', 'cancelListening', 'trackpad', 'canWake', 'wakePc', 'openBridge', 'openPhoneMedia', 'phoneMedia', 'phoneMediaArt', 'phoneMediaControl', 'phoneAudio', 'phoneVolume', 'phoneMute', 'openGitHubPullRequest', 'nextAlarm', 'openAlarms', 'setTorch',
-  'phoneApps', 'launchApp', 'updateApp', 'postHaVoice', 'cancelHaVoice', 'speakHaVoice', 'stopHaVoice'];
+  'phoneApps', 'launchApp', 'updateApp', 'postHaVoice', 'cancelHaVoice', 'speakHaVoice', 'stopHaVoice', 'approvalAnswered',
+  'chatAttachPickFiles', 'chatAttachPickPhotos', 'chatAttachTakePhoto', 'chatAttachRetry', 'chatAttachForget'];
 export const bridge = typeof Android === 'undefined' ? null : Object.fromEntries(BRIDGE.filter((m) => typeof Android[m] === 'function')
   .map((m) => [m, (...args) => Android[m](window.__phoneboxKey || '', ...args)]));
 // Live preview inside the agent's layout editor: the layout comes from the editor (unsaved), not from the agent.
@@ -108,7 +113,7 @@ export const FALLBACK_PAGES = [{
 export const DEFAULT_CFG = {
   weather: { city: 'Tallinn', lat: 59.437, lon: 24.745, unit: 'celsius', model: '' },
   night: { enabled: true, start: '00:30', end: '07:30', brightness: 0.02 },
-  display: { showSeconds: true, idleReturnSec: 90, vibrate: true, confirmHighRiskSecondTap: true, finishToast: true, finishToastSec: 3, finishSound: false, approvalSound: false, notifySound: false, finishTone: 'rising', approvalTone: 'beeps', notifyTone: 'beeps', finishSoundVolume: 70, volumeKeys: true, nightWhenUnreachable: false, unreachableNightDelayMin: 5, controlsSide: 'none', pageBar: 'dots', pageBarSide: 'bottom' },
+  display: { showSeconds: true, idleReturnSec: 90, vibrate: true, confirmHighRiskSecondTap: true, notifyWhenClosed: true, finishToast: true, finishToastSec: 3, finishSound: false, approvalSound: false, notifySound: false, finishTone: 'rising', approvalTone: 'beeps', notifyTone: 'beeps', finishSoundVolume: 70, volumeKeys: true, nightWhenUnreachable: false, unreachableNightDelayMin: 5, controlsSide: 'none', pageBar: 'dots', pageBarSide: 'bottom' },
   opencode: { alwaysCountdownSec: 10 },
   workBuddy: { alwaysCountdownSec: 10 },
   pages: FALLBACK_PAGES,
@@ -2004,6 +2009,10 @@ export function handleNotify(d) {
 export let approvals = [];
 export let approvalShown = null;
 
+// Set by Back (collapseApprovalCard): the card for this id stays off screen even though the request is still open,
+// until openPendingFromHistory() (tapping its row in the approval history) clears it. Back must fold the card away, not answer it.
+let dismissedApprovalId = null;
+
 // A list request sent before the answer can land after it and hand back the already answered prompt, which would
 // pop the card up again on its own and buzz. Ids answered from this phone are dropped from every later list.
 const answered = new Set();
@@ -2059,7 +2068,10 @@ let detailExpanded = false;
 export function renderApproval() {
   const a = approvals[0];
   const box = $('approval');
-  if (!a) { box.hidden = true; approvalShown = null; detailExpanded = false; stopAlwaysCountdown(); return; }
+  // keeps the pending row at the top of an open history list in step with the real card (same a.id, a.tool…)
+  if (!$('apHist').hidden) renderHistoryList();
+  if (!a) { box.hidden = true; approvalShown = null; detailExpanded = false; dismissedApprovalId = null; stopAlwaysCountdown(); return; }
+  if (dismissedApprovalId === a.id) { box.hidden = true; return; }
   if (approvalShown !== a.id) {
     approvalShown = a.id;
     // a high-risk card opens with the full command on screen: the
@@ -2125,7 +2137,12 @@ export function renderApproval() {
   $('apCwd').title = a.cwd || '';
   $('apContextSep').hidden = !(a.cwd && (a.project || a.session));
   $('apCount').textContent = approvals.length > 1 ? t('panel.oneOfN', { n: approvals.length }) : '';
-  $('apTool').textContent = a.tool;
+  // An English-only tool title doesn't read clearly to every phone's own language — show the localized name the
+  // approval history screen already has (any language, not just Korean) alongside it (2026-12-25, together with
+  // the portrait-layout fix). Skipped when the translation is identical to the original (the tool isn't in the
+  // lookup table, or the phone's language is already English).
+  const toolLocalized = histToolName(a.tool);
+  $('apTool').textContent = toolLocalized && toolLocalized !== a.tool ? `${a.tool} (${toolLocalized})` : a.tool;
   $('apDesc').textContent = a.description || '';
   // the agent judged this a high-risk write; the card says so before any
   // button is touched, so the second tap is a decision, not a surprise
@@ -2210,21 +2227,32 @@ function stopAlwaysCountdown() {
   if (alwaysCountdown !== null) { clearInterval(alwaysCountdown); alwaysCountdown = null; }
 }
 
+// The seconds left as mm:ss (shared with historyRow's pending countdown below); a prompt that expires stops at
+// 0:00 instead of counting into the negative.
+const mmss = (ms) => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+};
+
+// A no-limit card's expiresAt is ten years out (ClaudeHook.NoLimitMs, 2026-12-25, "just leave it open"):
+// a real mm:ss countdown there would show millions of minutes, so anything this far out is read as "no limit"
+// instead — shared by the card (tickApproval) and the history list's pending row (historyRow).
+const NO_LIMIT_THRESHOLD_MS = 24 * 3600 * 1000;
+const waitingLabel = (left, createdAt) => left > NO_LIMIT_THRESHOLD_MS
+  ? t('panel.waitingSince', { time: fmtHistTime(createdAt) })
+  : left > 0 ? t('panel.askedInTerminalIn', { time: mmss(left) }) : t('panel.askingInTerminal');
+
 export function tickApproval() {
   const a = approvals[0];
+  // If the approval history is open, that row's remaining time keeps counting even with the card itself
+  // folded away (collapseApprovalCard) (2026-12-25): the wait should stay visible while doing something else.
+  if (a && !$('apHist').hidden) renderHistoryList();
   if (!a || $('approval').hidden) return;
   const left = a.expiresAt - approvalNow();
-  // the seconds left on the card as mm:ss while the countdown runs; a prompt
-  // that expires stops at 0:00 instead of counting into the negative
-  const mmss = (ms) => {
-    const s = Math.max(0, Math.ceil(ms / 1000));
-    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
-  };
   // a question that offers its choices here is answered here (an answer at the PC removes the card): no terminal line
   const choices = Array.isArray(a.options) && a.options.length > 0;
   $('apTime').textContent = a.kind === 'question' ? (a.reply || choices ? '' : t('panel.answerInTerminal'))
-    : left > 0 ? t('panel.askedInTerminalIn', { time: mmss(left) })
-    : t('panel.askingInTerminal');
+    : waitingLabel(left, a.createdAt);
   if (left <= 0 && !lockedCard()) {
     // expired: every button locks at once — an expired prompt must not be
     // answerable here, not even in the seconds before the card goes away
@@ -2275,9 +2303,13 @@ export async function decide(decision, value, label) {
     const q = value === undefined ? `decision=${decision}` : `decision=answer&value=${encodeURIComponent(value)}`;
     await api(`/approvals/${encodeURIComponent(a.id)}?${q}`, 'POST', 4000);
     accepted = true;
+    // the native watcher (ApprovalNotifyService) only learns this from the stream's "approval-done", which can lag
+    // or be missed while reconnecting (2026-12-25): tell it directly so a notification for this card never outlives
+    // the very answer just given to it inside the app.
+    bridge?.approvalAnswered?.(a.id);
     if (decision === 'skip') { if (!a.reply) toast(t('panel.questionWaiting'), 'warn'); }
     else if (decision === 'answer') toast(t('panel.answered', { answer: label || value || '' }), 'ok');
-    else toast(t(decision === 'allow' ? 'panel.allowedTool' : decision === 'always' ? 'panel.allowedAlways' : 'panel.deniedTool', { tool: a.tool }), decision === 'deny' ? 'err' : 'ok');
+    else toast(t(decision === 'allow' ? 'panel.allowedTool' : decision === 'always' ? 'panel.allowedAlways' : 'panel.deniedTool', { tool: histToolName(a.tool) }), decision === 'deny' ? 'err' : 'ok');
   } catch (_) { toast(t('panel.alreadyAnswered'), 'warn'); }
   finally { submitting.delete(a.id); }
   if (!accepted) {
@@ -2422,6 +2454,124 @@ function sendCustomAnswer() {
 $('apCustomSend').addEventListener('click', sendCustomAnswer);
 $('apCustomText').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sendCustomAnswer(); } });
 
+// ------------------------------------------------------------------ past approval requests
+// Finished requests the agent kept (/api/approvals/history): a missed phone notification can still be found here.
+// Only "timeout" and "disconnected" mean this phone never got to answer (amber, truly missed); "withdrawn" means
+// the computer already has an answer (neutral grey, nothing was missed) and must not look the same as those two.
+const AH_TRULY_MISSED = new Set(['timeout', 'disconnected']);
+// Still points the detail view back at the computer's own Claude window: none of these three were decided here.
+const AH_NOT_FROM_THIS_PHONE = new Set(['timeout', 'disconnected', 'withdrawn']);
+// a.tool carries the agent's fixed English title (stored as-is; only how it is *shown* changes with the phone's
+// language) for the small set of built-in Claude Code tools; anything else (MCP tools, future tools) keeps its
+// original text rather than guessing a translation for it.
+const AH_TOOL_KEY = {
+  'Run a command': 'bash', 'Edit a file': 'edit', 'Write a file': 'write', 'Edit a notebook': 'notebookEdit',
+  'Fetch a web page': 'webFetch', 'Search the web': 'webSearch', 'Read a file': 'read', 'Claude has a question': 'askUserQuestion',
+};
+let historyItems = null; // null: not loaded yet; [] loaded and empty
+
+function fmtHistTime(ms) {
+  const d = new Date(ms);
+  const hm = fmtHM(d);
+  return d.toDateString() === new Date().toDateString() ? hm : d.toLocaleDateString(LOCALE, { month: 'short', day: 'numeric' }) + ' ' + hm;
+}
+
+function histToolName(tool) {
+  const key = AH_TOOL_KEY[tool];
+  return key ? t(`panel.historyTool.${key}`) : tool;
+}
+
+async function loadHistory() {
+  try {
+    const res = await api('/approvals/history', 'GET', 8000);
+    historyItems = Array.isArray(res.items) ? res.items : [];
+  } catch (_) { historyItems = null; }
+  renderHistoryList();
+}
+
+function historyRow(a, pending) {
+  const missed = !pending && AH_TRULY_MISSED.has(a.outcome);
+  const pcFirst = !pending && a.outcome === 'withdrawn';
+  const outcomeText = pending ? '' : t(`panel.historyOutcome.${a.outcome}`);
+  const outcomeClass = a.outcome === 'deny' ? 'deny' : missed ? 'missed' : pcFirst ? 'neutral' : 'ok';
+  // Remaining time on a pending row: reuses the same waitingLabel() as the card itself, so a no-limit card
+  // reads the same way here too, as "received at" — tickApproval() keeps this row alive by redrawing it every second (2026-12-25).
+  const left = pending && typeof a.expiresAt === 'number' ? a.expiresAt - approvalNow() : null;
+  const waiting = left === null ? '' : waitingLabel(left, a.createdAt);
+  const row = h('button', 'ah-item' + (pending ? ' pending' : missed ? ' missed' : pcFirst ? ' pcfirst' : ''),
+    h('div', 'ah-row1', h('b', null, a.project || a.source), h('span', 'ah-time', pending ? waiting : fmtHistTime(a.at))),
+    h('div', 'ah-tool', histToolName(a.tool)),
+    pending ? null : h('div', 'ah-outcome ' + outcomeClass, outcomeText));
+  row.type = 'button';
+  row.addEventListener('click', () => { haptic(); pending ? openPendingFromHistory(a.id) : openHistoryDetail(a); });
+  return row;
+}
+
+function renderHistoryList() {
+  const list = $('apHistList'), empty = $('apHistEmpty');
+  list.replaceChildren();
+  // A still-open request belongs here whether or not the finished list loaded (2026-12-25 bug: it used to vanish
+  // whenever /approvals/history failed, which is exactly when a missed notification most needs this list). Every
+  // one waiting goes in, not just the one the floating card currently shows (approvals[0]): with two or more
+  // pending, the others were invisible here before (2026-12-25) — openPendingFromHistory brings whichever one is
+  // tapped to the front so each can be answered.
+  const rows = approvals.map((a) => historyRow(a, true));
+  if (historyItems === null) {
+    if (!rows.length) { empty.hidden = false; empty.className = 'ah-unreachable'; empty.textContent = t('panel.historyUnreachable'); return; }
+  } else for (const a of historyItems) rows.push(historyRow(a, false));
+  if (!rows.length) {
+    empty.hidden = false; empty.className = 'ah-empty'; empty.textContent = t('panel.historyEmpty');
+    return;
+  }
+  empty.hidden = true;
+  list.append(...rows);
+}
+
+/** Tapping a pending row in the approval history brings that one to the front of the queue (the floating card only ever shows
+ *  approvals[0]) so that with two or more requests waiting, each can be opened and answered on its own — not only
+ *  whichever happened to be first (2026-12-25). */
+function openPendingFromHistory(id) {
+  const i = approvals.findIndex((a) => a.id === id);
+  if (i > 0) approvals.unshift(approvals.splice(i, 1)[0]);
+  closeHistory();
+  dismissedApprovalId = null;
+  renderApproval();
+}
+
+/** Back on the approval card (2026-12-25): folds the card away without allowing or denying it — the request stays
+ *  open and shows as the pending row at the top of the approval history, where tapping it (openPendingFromHistory) reopens it. */
+export function collapseApprovalCard() {
+  const a = approvals[0];
+  if (!a) return;
+  dismissedApprovalId = a.id;
+  renderApproval();
+}
+
+function openHistoryDetail(a) {
+  $('apHistDetailTitle').textContent = a.project || a.source;
+  $('apHistDetailMeta').textContent = [a.source, histToolName(a.tool), fmtHistTime(a.at)].filter(Boolean).join(' · ') +
+    (a.description ? '\n' + a.description : '');
+  $('apHistDetailText').textContent = a.detail || '';
+  const note = $('apHistDetailNote');
+  if (AH_NOT_FROM_THIS_PHONE.has(a.outcome)) { note.hidden = false; note.textContent = t('panel.historyAnswerOnPc'); }
+  else note.hidden = true;
+  $('apHistDetail').hidden = false;
+}
+
+export function openHistory() {
+  haptic();
+  $('apHist').hidden = false;
+  renderHistoryList(); // the pending card (if any) shows at once; the finished list follows once it loads
+  loadHistory();
+}
+
+function closeHistory() { $('apHist').hidden = true; }
+function closeHistoryDetail() { $('apHistDetail').hidden = true; }
+
+$('apHistBtn').addEventListener('click', openHistory);
+$('apHistClose').addEventListener('click', () => { haptic(); closeHistory(); });
+$('apHistDetailClose').addEventListener('click', () => { haptic(); closeHistoryDetail(); });
+
 export function handleEvent(e) {
   if (PREVIEW && (e.kind === 'goto' || e.kind === 'back' || e.kind === 'reload')) return; // the editor picks the page
   if (e.kind === 'approval' || e.kind === 'approval-done') loadApprovals();
@@ -2436,6 +2586,8 @@ export function handleEvent(e) {
   // The PC agent pushing something the Claude-relay mode's voice-chat widget should say when it is quiet — see
   // the widget's own pushVoiceChatSay() for the queueing/reading rules (the widget decides when it is quiet).
   else if (e.kind === 'voicechat.say' && e.data) pushVoiceChatSay(e.data);
+  // The agent pushing a typed-chat reply or a task button's run finishing — see typed-chat.js's pushChatSay().
+  else if (e.kind === 'chat.say' && e.data) pushChatSay(e.data);
   else if (e.kind === 'back' && e.data) requestBack(e.data.rule);
   else if (e.kind === 'refresh') { loadConfig(); loadQuotas(); loadLlamaSwap(); loadWork(); loadPush(); loadWeather(true); loadCalendar(); }
   else if (e.kind === 'reload') location.reload();
@@ -2444,7 +2596,7 @@ export function handleEvent(e) {
 export const WIDGET_ICONS = { equalizer: '🎚️', phoneapps: '📱', camera: '📹', dictate: '🎙️', spectrum: '📶', 'app-console': '🎛️', discord: '💬', 'discord-bar': '🔊', 'discord-chat': '🗨️', 'discord-pings': '📣', steam: '👥', 'steam-activity': '🔔', slack: '💼', bambu: '🖨️', klipper: '🖨️', octoprint: '🖨️', websites: '🌐', trello: '🗂️', mail: '✉️', jellyfin: '🎬', rules: '⚡', chargecare: '🔋', nextup: '⏭️', moon: '🌙', wordclock: '🔤', clock: '🕒', weather: '⛅', forecast: '🌦️', media: '🎵', clipboard: '📋', 'computer-time': '⌛', lyrics: '🎤', stat: '📈', gauge: '⏲️', chart: '📊', meters: '💾', gpu: '🎮', quotas: '✳️', sessions: '🤖', 'llama-swap': '🦙',
   github: '🐙', 'github-stars': '⭐', processes: '⚙️', shortcuts: '🎛️', button: '🔘', worldclock: '🌍', calendar: '📅', pomodoro: '🍅', focushistory: '📈', countdown: '⏳', note: '📝', command: '💻', 'ha-voice': '🎙️',
   push: '📡', mqtt: '🛰️', inbox: '📬', label: '🔤', analog: '🕰️', progress: '📆', stopwatch: '⏱️', timer: '⏲️', alarm: '⏰', counter: '🔢', pet: '💧', breathe: '🫁', quote: '💬',
-  checklist: '✅', battery: '🔋', topprocs: '🔥', quotaring: '🎯', volume: '🔊', sun: '🌅', air: '🍃', 'prayer-times': '🕌', hackernews: '📰', hadash: '🏡', feeds: '🗞️', photos: '🖼️', exchange: '💱', crypto: '🪙', image: '🖼️', pcswitch: '🖥️', pagebuttons: '🧭', 'plex-queue': '🎛️', 'plex-playlists': '🎶', 'spotify-library': '🎶', 'voice-chat': '🎙️', 'phone-files': '📁' };
+  checklist: '✅', battery: '🔋', topprocs: '🔥', quotaring: '🎯', volume: '🔊', sun: '🌅', air: '🍃', 'prayer-times': '🕌', hackernews: '📰', hadash: '🏡', feeds: '🗞️', photos: '🖼️', exchange: '💱', crypto: '🪙', image: '🖼️', pcswitch: '🖥️', pagebuttons: '🧭', 'plex-queue': '🎛️', 'plex-playlists': '🎶', 'spotify-library': '🎶', 'voice-chat': '🎙️', 'phone-files': '📁', 'task-buttons': '✅', 'activity-list': '🏃', 'typed-chat': '⌨️', talk: '🗣️' };
 
 // ================================================================= pages
 export const pager = $('pager');
@@ -2455,6 +2607,39 @@ export let curPage = 0;
 // true until the panel first leaves the page it opened on (see buildLayout)
 let openedOnHome = true;
 let lastHour12 = null;
+
+// A widget's own small overlay that Back should close first (so far only the chat widget's folder picker, #2026-12-25):
+// main.js cannot see into a widget's DOM, so the widget pushes a closer when it opens one and pops it when it closes
+// another way. Each entry remembers the page it was opened on (2026-12-25 fix): leaving that page without closing the
+// overlay (another tap, a swipe, rotation…) must not later eat a Back press on a different page for something that
+// isn't even visible there — only the topmost closer that belongs to the page Back is pressed on is used.
+const widgetBackClosers = [];
+export function pushWidgetBack(fn) { widgetBackClosers.push({ fn, page: curPage }); }
+export function popWidgetBack(fn) { const i = widgetBackClosers.map((w) => w.fn).lastIndexOf(fn); if (i >= 0) widgetBackClosers.splice(i, 1); }
+function topWidgetBackHere() {
+  for (let i = widgetBackClosers.length - 1; i >= 0; i--) if (widgetBackClosers[i].page === curPage) return widgetBackClosers[i].fn;
+  return null;
+}
+
+// Pages the panel actually moved through this run (goPage() or a swipe), oldest first, so Back can step out the
+// same way it stepped in instead of jumping straight to the home page. Capped: a day of swiping must not grow this
+// forever. Entries are page ids, not indices (2026-12-25 fix): a page removed or reordered since would otherwise send
+// Back to the wrong page, or to one that no longer exists. goBackPage() sets navigatingBack so the very return trip it
+// causes does not push another entry.
+const PAGE_HISTORY_CAP = 50;
+let pageHistory = [];
+let navigatingBack = false;
+export function goBackPage() {
+  while (pageHistory.length) {
+    const id = pageHistory.pop();
+    const target = pages.findIndex((p) => p.id === id);
+    if (target < 0 || target === curPage) continue; // that page is gone, or already here: try the one before it
+    navigatingBack = true;
+    goPage(target, true);
+    return true;
+  }
+  return false; // the first page reached this run, or nothing left of its history still applies
+}
 
 export const isPortrait = () => window.innerHeight > window.innerWidth * 1.05;
 
@@ -2574,6 +2759,9 @@ export function buildLayout() {
 
 export function activeSet() { return new Set([curPage - 1, curPage, curPage + 1]); }
 export const pageOf = (kind) => mounted.filter((m) => m.pi === curPage && m.def.needs.includes(kind)).length > 0;
+// typed-chat keeps its own History button in-flow (tcw-hist) instead of the floating #apHistBtn, which a right-aligned
+// chat bubble could otherwise scroll under and cover (shots/165_chat.png, 2026-12-25).
+export const onTypedChatPage = () => mounted.some((m) => m.pi === curPage && m.ctx.w.type === 'typed-chat');
 export const anyNeeds = (kind) => mounted.some((m) => m.def.needs.includes(kind));
 
 export function runUpdate(m, kind, background = false) {
@@ -2954,10 +3142,13 @@ const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 export const scrollBehavior = () => eInk || reducedMotion.matches ? 'auto' : 'smooth';
 
 let rotAt = Date.now(); // when automatic rotation last counted from (its own step or any page change)
-export function goPage(i, instant = false) {
+/** `human` (2026-12-25): false for a move nobody asked for on the panel itself — automatic rotation, a rule, the idle
+ *  return, a webhook/API goto — so onScroll() knows not to give Back something to undo that nobody made. A tap, a
+ *  swipe, an arrow/volume key, the overview and the page bar are all a person's own move and keep the default. */
+export function goPage(i, instant = false, human = true) {
   i = Math.max(0, Math.min(pages.length - 1, i));
   // only a move to another page: staying put (a resize, the current page's tile) must leave no mark behind
-  goingTo = i !== curPage ? { page: i, until: Date.now() + 1500 } : null;
+  goingTo = i !== curPage ? { page: i, until: Date.now() + 1500, from: curPage, human } : null;
   if (i !== curPage) rotAt = Date.now(); // a rule, a webhook or /api/goto: rotation counts from the start of the move
   if (curPage >= 0 && i !== curPage && pagePaused) setPagePaused(false, { feedback: false, resume: false });
   if (!instant && scrollBehavior() === 'smooth') { pager.scrollTo({ left: i * pageWidth(), behavior: 'smooth' }); return; }
@@ -2982,7 +3173,7 @@ export function gotoPageRef(ref) {
 export function stepPage(dir) {
   if (PREVIEW || pages.length < 2) return;
   lastTouch = Date.now();
-  goPage(curPage + (dir === 'prev' ? -1 : 1), true);
+  goPage(curPage + (dir === 'prev' ? -1 : 1), true, false); // from the computer, not a tap on the panel (2026-12-25)
 }
 
 let procsSort = 'cpu';
@@ -3075,15 +3266,17 @@ function idleDue() {
     && (curPage !== homeIndex() || !!sheet || !$('overview').hidden);
 }
 
+// Only ever called from perform() below: a rule, a webhook or the idle return taking the panel somewhere on its own
+// (2026-12-25), never a tap — goPage()'s human=false keeps that move out of the Back page history.
 function softGo(i) {
   if (i === curPage) return;
-  if (scrollBehavior() === 'auto' || Math.abs(i - curPage) === 1) { goPage(i); return; }
+  if (scrollBehavior() === 'auto' || Math.abs(i - curPage) === 1) { goPage(i, false, false); return; }
   pager.classList.add('fade');
   const pausedBefore = pagePaused; // the Back key goes home through here while paused, and that must still work
   setTimeout(() => {
     pager.classList.remove('fade');
     if (pagePaused && !pausedBefore) return; // paused during the fade: this automatic switch is dropped
-    goPage(i, true);
+    goPage(i, true, false);
   }, document.body.dataset.theme === 'instrument' ? 180 : 320); // the length of #pager's fade in the theme's CSS
 }
 
@@ -3222,7 +3415,7 @@ export function rotationTick(now = Date.now()) {
   const i = pages.findIndex((p) => p.id === id);
   if (i < 0 || i === curPage) return false;
   rotAt = now;
-  goPage(i, true);
+  goPage(i, true, false); // automatic rotation, not a tap (2026-12-25): keep it out of the Back page history
   return true;
 }
 setInterval(rotationTick, 1000);
@@ -3310,7 +3503,17 @@ export function onScroll() {
   curPage = p;
   // a smooth goPage() over several pages passes the ones between: they are still its move, until it lands or runs out
   const going = !!goingTo && Date.now() < goingTo.until;
-  if (!going || goingTo.page === p) goingTo = null;
+  const landed = going && goingTo.page === p; // this tick is the move's own last step, not one it only passed through
+  const human = going ? goingTo.human : true; // no goingTo at all means a swipe, which is always a person's own move
+  // One pageHistory entry per move, from where it started — never once per page a smooth scroll merely passed through
+  // on the way (2026-12-25 fix) — and only for a move a person actually made on the panel: goPage()'s human=false
+  // (rotation, a rule, the idle return, a webhook/API goto) must not give Back something to undo that nobody asked for.
+  if (!navigatingBack && (!going || landed) && human) {
+    const from = pages[going ? goingTo.from : prev]?.id;
+    if (from != null) { pageHistory.push(from); if (pageHistory.length > PAGE_HISTORY_CAP) pageHistory.shift(); }
+  }
+  navigatingBack = false;
+  if (!going || landed) goingTo = null;
   if (!going && prev >= 0) lastTouch = Date.now(); // a swipe (#1015); the panel's own switches leave the idle timer alone
   if (prev >= 0) openedOnHome = false;
   rotAt = Date.now(); // a reached page, however it was reached, restarts the rotation interval
@@ -3318,6 +3521,7 @@ export function onScroll() {
   updateDots();
   flashTitle();
   setActive();
+  document.body.classList.toggle('on-typed-chat-page', onTypedChatPage());
   if (sheet) closeSheet();
   if (pageOf('procs')) loadProcs();
   watchMedia(true);
@@ -3754,16 +3958,25 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft') window.onAndroidKey('prev');
   else if (e.key === 'o') ($('overview').hidden ? openOverview() : closeOverview());
 });
+// Closes whatever is open on top, one layer at a time (2026-12-25, like any other Android app), in on-screen
+// stacking order (see each overlay's z-index in style.css). Returns true when it closed something, false when there
+// was nothing left — MainActivity.onBackPressed() then backgrounds the app (moveTaskToBack) instead of calling this
+// again. A permission prompt is never answered by Back; it only folds away (collapseApprovalCard), reopenable in
+// the approval history, which is itself checked first since it can be open on top of a pending card (renderApproval draws the
+// pending request into the list rather than hiding it).
 window.onAndroidBack = () => {
-  if (!$('approval').hidden) return; // answer it (or let it time out); Back must not dismiss a permission prompt
-  if (aodOn && nightOn) { aodKey(true); return; }
   const noteEdit = document.querySelector('.note-edit');
-  if (noteEdit) { (noteEdit.close || noteEdit.remove).call(noteEdit); return; }
-  if (closeSessionDetails()) return;
-  if (!$('overview').hidden) closeOverview();
-  else if (sheet) closeSheet();
-  else if (curPage !== homeIndex()) goPage(homeIndex(), true);
-  else openOverview();
+  if (noteEdit) { (noteEdit.close || noteEdit.remove).call(noteEdit); return true; }
+  if (!$('apHistDetail').hidden) { closeHistoryDetail(); return true; }
+  if (!$('apHist').hidden) { closeHistory(); return true; }
+  if (!$('approval').hidden) { collapseApprovalCard(); return true; }
+  if (aodOn && nightOn) { aodKey(true); return true; }
+  if (closeSessionDetails()) return true;
+  if (!$('overview').hidden) { closeOverview(); return true; }
+  if (sheet) { closeSheet(); return true; }
+  const widgetBack = topWidgetBackHere();
+  if (widgetBack) { widgetBack(); return true; }
+  return goBackPage();
 };
 window.addEventListener('resize', () => { buildLayout(); goPage(curPage, true); fitPageBar(); });
 
@@ -4632,6 +4845,8 @@ function wokeUp() {
   // voicechat.say pushes older than a minute are already gone from that general backlog by the time it replays;
   // this is voice chat's own longer-lived backfill (see voice-chat.js's fetchVoiceChatSayBackfill())
   fetchVoiceChatSayBackfill();
+  // same reasoning, for the typed-chat / task-buttons chat.say path (see typed-chat.js's fetchChatSayBackfill())
+  fetchChatSayBackfill();
   if (!online) return;
   loadConfig(); loadPush(); loadApprovals();
   watchMedia(true);
@@ -4729,6 +4944,10 @@ document.addEventListener('visibilitychange', () => {
 // the phone's song at once: with the computer off no state frame comes to ask for it, and the push from onResume runs before this
 // page has loaded
 window.onPhoneMedia(bridge?.phoneMedia?.() ?? 'null');
+// A full app restart (not just a background/foreground wake, which wokeUp() already covers) can also have missed
+// "voicechat.say" pushes answered while the app was closed.
+fetchVoiceChatSayBackfill();
+fetchChatSayBackfill();
 poll();
 
 if (PREVIEW) {

@@ -64,6 +64,12 @@ class AgentStream(
         worker.start()
     }
 
+    /** Interrupts a backoff wait in progress so the next attempt happens now instead of waiting out the rest of
+     *  it — used when connectivity very likely just came back (ConnectivityManager, 2026-12-25). A no-op while
+     *  not running; an interrupt that lands mid-connection-attempt instead of mid-sleep is just one more failed
+     *  attempt (loop()'s catch-all), retried at the normal backoff like any other failure. */
+    fun nudge() { synchronized(gate) { if (running) thread?.interrupt() } }
+
     fun stop() {
         val active: Closeable?
         val worker: Thread?

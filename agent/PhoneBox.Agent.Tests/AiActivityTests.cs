@@ -122,8 +122,10 @@ public sealed class AiActivityTests : IDisposable
             Assert.False(ClaudeHook.PetInstalled(path));
             Assert.True(ClaudeHook.Installed(path));
             var hooks = JsonNode.Parse(File.ReadAllText(path))!["hooks"]!.AsObject();
-            Assert.Null(hooks["PreToolUse"]);
-            Assert.Null(hooks["PostToolUseFailure"]);
+            Assert.Null(hooks["PreToolUse"]); // only the Pet used this event; removing it leaves none
+            // PostToolUseFailure is also one of ClaudeHook.ContinuedEvents (#1733): the approval hook's own entry from
+            // Configure above stays after the Pet's is removed, so the event itself is not null, just Pet-free
+            Assert.DoesNotContain(hooks["PostToolUseFailure"]!.AsArray(), g => g!["hooks"]!.AsArray().Any(h => ClaudeHook.IsOurs(h, ClaudeHook.ActivityEndpoint)));
             Assert.Contains(hooks["Stop"]!.AsArray(), g => (string?)g!["hooks"]![0]!["command"] == "my-own-stop-hook");
             Assert.Equal("x", (string?)JsonNode.Parse(File.ReadAllText(path))!["model"]);
         }

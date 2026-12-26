@@ -129,6 +129,14 @@ window.onVoiceModel = (r) => {
   for (const handler of [...voiceModelHandlers]) handler(r || {});
 };
 
+// --- mic on/off conversation (2026-12-20): TalkSession.kt's Mode.EXTERNAL instance (see its own comment) streams the
+// mic to turn-end-listen-v2 and hands back only the recognized text per turn; this widget still answers through
+// its existing postVoiceChat/voiceSpeak bridge calls below, same as the old hold-to-talk button did. Fanned out
+// through a Set (not a direct window property on the widget instance), same reason as the "voicechat.say"
+// receivers below it: a widget can be destroyed and recreated while the native side keeps a session running.
+const voiceChatListenReceivers = new Set();
+window.onVoiceChatListenEvent = (r) => { for (const fn of [...voiceChatListenReceivers]) fn(r || {}); };
+
 // --- "voicechat.say" events (agent pushes a reply for the Claude-relay mode) -----------------------
 // main.js's handleEvent() calls this straight from the agent's push/poll stream (not the native bridge: this one
 // is not a reply to a phone-initiated request, so there is no requestId to key a Map by). Every mounted
@@ -141,17 +149,81 @@ const voiceChatSayReceivers = new Set();
 // deliveries, present on both this live push and GET /api/voicechat/say/recent's backfill, so whichever arrives
 // first is kept and the other is dropped here instead of read twice. seenSayRecentSeqs is capped: unbounded growth
 // would leak over a long-running panel, and only recent seqs can ever repeat anyway.
+// Persisted across app restarts (not just backgrounding): a fresh page load would otherwise start
+// maxSayRecentSeq back at 0 and re-show/re-dedupe-wrong every say already delivered in a previous run.
+// maxSayRecentSeq/seenSayRecentSeqs only ever advance for a say that was actually handed to a receiver
+// (see markSayDelivered()): a say that arrived with no 'voice-chat' widget on screen to show it must not be
+// marked seen, or fetchVoiceChatSayBackfill()'s `since` would skip past it and the phone would never show it.
+const SAY_RECENT_STATE_KEY = 'voiceChatSayRecentState';
 let maxSayRecentSeq = 0;
 const seenSayRecentSeqs = new Set();
-function sayRecentSeqIsNew(seq) {
-  if (!seq) return true; // an older agent without this field: cannot dedupe, so always accept (previous behavior)
-  if (seenSayRecentSeqs.has(seq)) return false;
+// Says received while voiceChatSayReceivers was empty (no 'voice-chat' widget mounted to show them), queued here
+// instead of being dropped; flushSayPending() below replays them into the first widget that registers. Persisted
+// for the same reason as SAY_RECENT_STATE_KEY — the app can be closed before any widget ever mounts again.
+// Capped by count and age so a phone left alone for a long time doesn't carry an unbounded backlog.
+const SAY_PENDING_STATE_KEY = 'voiceChatSayPending';
+const SAY_PENDING_MAX = 50;
+const SAY_PENDING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+let sayPending = []; // { item, seq, at }, oldest first
+// Restoring the above from store can't happen at module load: this module is imported by main.js, which is
+// still mid-initialization of `store` itself at that point (circular import), so a top-level store.get() here
+// throws "Cannot access 'store' before initialization" and crashes the app on every launch. Loaded instead on
+// first actual use, by each of this module's external entry points (pushVoiceChatSay, fetchVoiceChatSayBackfill,
+// flushSayPending) calling loadSayState() first.
+let sayStateLoaded = false;
+function loadSayState() {
+  if (sayStateLoaded) return;
+  sayStateLoaded = true;
+  const saved = store.get(SAY_RECENT_STATE_KEY, null);
+  if (saved && typeof saved === 'object') {
+    maxSayRecentSeq = Number(saved.maxSayRecentSeq) || 0;
+    for (const seq of saved.seenSayRecentSeqs || []) seenSayRecentSeqs.add(Number(seq));
+  }
+  const savedPending = store.get(SAY_PENDING_STATE_KEY, null);
+  if (Array.isArray(savedPending)) {
+    const cutoff = Date.now() - SAY_PENDING_MAX_AGE_MS;
+    sayPending = savedPending
+      .filter((p) => p && p.item && p.item.say && Number(p.at) >= cutoff)
+      .slice(-SAY_PENDING_MAX);
+  }
+}
+function persistSayRecentState() {
+  store.set(SAY_RECENT_STATE_KEY, { maxSayRecentSeq, seenSayRecentSeqs: [...seenSayRecentSeqs] });
+}
+function persistSayPending() {
+  store.set(SAY_PENDING_STATE_KEY, sayPending);
+}
+// Marks a say as actually shown: only call this once it has been handed to at least one receiver.
+function markSayDelivered(seq) {
+  if (!seq) return; // an older agent without this field: cannot dedupe or order by seq (previous behavior)
   seenSayRecentSeqs.add(seq);
   if (seenSayRecentSeqs.size > 200) seenSayRecentSeqs.delete(seenSayRecentSeqs.values().next().value);
   if (seq > maxSayRecentSeq) maxSayRecentSeq = seq;
-  return true;
+  persistSayRecentState();
+}
+// True if this seq was already shown, or is already waiting in sayPending — either way this push is a repeat
+// (the same delivery arriving via both the live push and the backfill, or the backfill re-sending while
+// nothing had shown it yet) and must not be queued a second time.
+function sayAlreadyHandled(seq) {
+  if (!seq) return false;
+  if (seenSayRecentSeqs.has(seq)) return true;
+  return sayPending.some((p) => p.seq === seq);
+}
+// Replays whatever queued up in sayPending into every currently-registered receiver (normally exactly one,
+// the 'voice-chat' widget that just mounted), oldest first, then marks each as delivered.
+function flushSayPending() {
+  loadSayState();
+  if (!sayPending.length || !voiceChatSayReceivers.size) return;
+  const items = sayPending;
+  sayPending = [];
+  persistSayPending();
+  for (const p of items) {
+    for (const fn of [...voiceChatSayReceivers]) fn(p.item);
+    markSayDelivered(p.seq);
+  }
 }
 export function pushVoiceChatSay(data) {
+  loadSayState();
   const item = {
     say: String(data?.say || ''),
     raw: data?.raw != null ? String(data.raw) : '',
@@ -160,8 +232,16 @@ export function pushVoiceChatSay(data) {
     ts: data?.ts || new Date().toISOString(),
   };
   if (!item.say) return;
-  if (!sayRecentSeqIsNew(data?.sayRecentSeq)) return;
-  for (const fn of [...voiceChatSayReceivers]) fn(item);
+  const seq = Number(data?.sayRecentSeq) || 0;
+  if (sayAlreadyHandled(seq)) return;
+  if (voiceChatSayReceivers.size) {
+    for (const fn of [...voiceChatSayReceivers]) fn(item);
+    markSayDelivered(seq);
+  } else {
+    sayPending.push({ item, seq, at: Date.now() });
+    if (sayPending.length > SAY_PENDING_MAX) sayPending = sayPending.slice(-SAY_PENDING_MAX);
+    persistSayPending();
+  }
 }
 
 // Backfill for whatever pushVoiceChatSay() above missed while this panel was away longer than the general push/poll
@@ -170,6 +250,7 @@ export function pushVoiceChatSay(data) {
 // knows about. A failed fetch (agent unreachable right at wake) is simply retried at the next wake; nothing here
 // needs its own retry loop.
 export async function fetchVoiceChatSayBackfill() {
+  loadSayState();
   let r;
   try { r = await api('/voicechat/say/recent?since=' + maxSayRecentSeq); } catch (_) { return; }
   for (const item of r?.items || []) pushVoiceChatSay(item);
@@ -217,14 +298,13 @@ W['voice-chat'] = {
   create(box, { o }) {
     let alive = true;
     let view = 'chat';
-    const messages = []; // { role: 'user'|'assistant', content, timings, error }
+    const messages = []; // { role: 'user'|'assistant', content, timings, error, taskId }
     let engines = { stt: [], tts: [], selected: {} };
     const downloadState = new Map(); // "kind:id" -> { state, receivedBytes, totalBytes }
 
-    let sttSession = 0;
-    let micDown = false;
-    let partialText = '';
-    let micPhase = 'idle'; // idle | listening | transcribing | thinking | speaking
+    let micPhase = 'idle'; // idle | listening | thinking | speaking
+    let convoWanted = false; // the user's on/off intent for the mic toggle, see onMicClick()
+    let convoRetryTimer = 0;
     let turnStart = 0;
     let sttMs = null;
     let sttEngineId = null;
@@ -260,10 +340,8 @@ W['voice-chat'] = {
 
     function localAllowed() { return cfg.voiceChat?.enabled === true; }
     function relayAllowed() { return cfg.voiceChat?.relayEnabled === true; }
-    function gemmaModeLabel() {
-      const model = cfg.voiceChat?.modelLabel;
-      return model ? tpv('Talk to {model} directly', { model }) : tp('Talk to the local model directly');
-    }
+    // Fixed label (2026-12-20): never show the configured model's own name here, whatever it is.
+    function gemmaModeLabel() { return tp('Talk with Gemma'); }
     function renderModeButtons() {
       const local = localAllowed();
       // A local model that was on (voiceChatMode could be 'gemma') and just got turned off in Settings falls
@@ -299,20 +377,21 @@ W['voice-chat'] = {
     renderModeButtons();
 
     const msgList = h('div', 'vc-msgs');
-    const partialRow = h('div', 'vc-partial');
-    partialRow.hidden = true;
-    const mic = h('button', 'vc-mic', tp('Hold to talk'));
+    const mic = h('button', 'vc-mic', tp('Tap to start talking'));
     mic.type = 'button';
     const clearBtn = h('button', 'vc-clear', tp('Clear chat'));
     clearBtn.type = 'button';
     const chatBar = h('div', 'vc-bar', mic, clearBtn);
 
-    const chatView = h('div', 'vc-chat-view', modeBar, modeNote, msgList, partialRow, chatBar);
+    const chatView = h('div', 'vc-chat-view', modeBar, modeNote, msgList, chatBar);
 
     // --- settings view -----------------------------------------------------
     const backBtn = h('button', 'vc-back', tp('Back'));
     backBtn.type = 'button';
     const sttHeading = h('div', 'vc-section-title', tp('Speech to text'));
+    // The picker below never drives live conversation dictation (that's server-fixed, see renderCurrent());
+    // it only picks which engine the sample-voice test below runs against.
+    const sttFixedNote = h('div', 'vc-note', tp('Live conversation dictation is fixed to the server. This list only picks the engine for the sample-voice test below.'));
     const sttList = h('div', 'vc-engine-list');
     const ttsHeading = h('div', 'vc-section-title', tp('Text to speech'));
     const ttsList = h('div', 'vc-engine-list');
@@ -351,7 +430,7 @@ W['voice-chat'] = {
     testSendBtn.addEventListener('click', () => { haptic(); sendTypedMessage(); });
     testInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sendTypedMessage(); } });
 
-    const settingsView = h('div', 'vc-settings-view', backBtn, sttHeading, sttList, testSection, testSendBar, ttsHeading, ttsList, license);
+    const settingsView = h('div', 'vc-settings-view', backBtn, sttHeading, sttFixedNote, sttList, testSection, testSendBar, ttsHeading, ttsList, license);
     settingsView.hidden = true;
 
     let testRunning = false;
@@ -456,20 +535,21 @@ W['voice-chat'] = {
 
     const visible = () => alive && !idle() && !box.closest('.stack-item:not(.active)');
 
+    // Button shows on/off (color: .vc-mic-on) and, while on, which phase of the loop it's in (label + the busier
+    // .vc-mic-busy color for thinking/speaking) — no separate status line, this is the whole UI for it.
     function micLabel() {
+      if (!convoWanted) return tp('Tap to start talking');
       switch (micPhase) {
-        case 'listening': return tp('Listening…');
-        case 'transcribing': return tp('Transcribing…');
         case 'thinking': return tp('Thinking…');
         case 'speaking': return tp('Reading the answer…');
-        default: return tp('Hold to talk');
+        default: return tp('Listening…');
       }
     }
     function setMicPhase(phase) {
       micPhase = phase;
       mic.textContent = micLabel();
-      mic.classList.toggle('vc-mic-active', phase === 'listening');
-      mic.classList.toggle('vc-mic-busy', phase === 'transcribing' || phase === 'thinking' || phase === 'speaking');
+      mic.classList.toggle('vc-mic-on', convoWanted);
+      mic.classList.toggle('vc-mic-busy', convoWanted && (phase === 'thinking' || phase === 'speaking'));
     }
 
     function engineLabel(kind, id) {
@@ -479,10 +559,12 @@ W['voice-chat'] = {
     }
 
     function renderCurrent() {
-      const sttSel = engines.selected?.stt;
       const ttsSel = engines.selected?.tts;
-      head.querySelector('.vc-current').textContent = sttSel || ttsSel
-        ? `${engineLabel('stt', sttSel)} · ${engineLabel('tts', ttsSel)}`
+      // Live conversation dictation always goes through the 103 server's turn-end-listen-v2 (TalkSession.kt's
+      // Mode.EXTERNAL), never through the engines.selected.stt picked below — the header must say so regardless
+      // of what's selected there, instead of showing a phone-builtin label that hasn't been true since 0.13.12.
+      head.querySelector('.vc-current').textContent = hasBridge()
+        ? (ttsSel ? `${tp('Server dictation')} · ${engineLabel('tts', ttsSel)}` : tp('Server dictation'))
         : '';
     }
 
@@ -522,7 +604,7 @@ W['voice-chat'] = {
       native('voiceLogAppend', JSON.stringify(entry));
     }
 
-    function endTurn(assistantMsg, { sttEngine, ttsEngine, ttsFirstSoundMs, chatMs, error }) {
+    function endTurn(assistantMsg, { sttEngine, ttsEngine, ttsFirstSoundMs, chatMs, error, question = '' }) {
       const totalMs = turnStart ? Math.round(performance.now() - turnStart) : null;
       if (assistantMsg) {
         assistantMsg.timings = { sttMs, chatMs, ttsFirstSoundMs, totalMs, sttEngine, ttsEngine };
@@ -536,24 +618,33 @@ W['voice-chat'] = {
         chatMs: chatMs || 0,
         ttsFirstSoundMs: ttsFirstSoundMs || 0,
         totalMs: totalMs || 0,
-        question: assistantMsg ? (messages[messages.length - 2]?.content || '') : '',
+        // question comes from the caller, not from messages[length-2]: a push_say turn (Claude speaking first,
+        // e.g. a finished task) has no user utterance before it at all, so that index used to grab the previous
+        // *answer* instead and show it as if it were the question.
+        question: assistantMsg ? question : '',
         answer: assistantMsg ? assistantMsg.content : '',
         error: error || '',
       });
       turnStart = 0;
       sttMs = null;
       sttEngineId = null;
-      setMicPhase('idle');
+      // The mic on/off loop's own mic/websocket never closes between turns (see TalkSession.kt's Mode.EXTERNAL):
+      // the resting state while it's on is 'listening', not 'idle'.
+      setMicPhase(convoWanted ? 'listening' : 'idle');
       pumpSayQueue();
     }
 
+    // True once this widget is free to read something aloud: plain idle (mic toggle off), or the mic toggle's
+    // own resting "listening" phase — busy only while actually thinking/speaking.
+    function micFree() { return micPhase === 'idle' || (convoWanted && micPhase === 'listening'); }
+
     // Reads the next queued "voicechat.say" push, if any, once it is actually this widget's turn: not while
-    // recording or already reading something (micPhase !== 'idle'), and not while the app is backgrounded or this
+    // recording or already reading something (!micFree()), and not while the app is backgrounded or this
     // card is not the one on screen (visible() === false) — called again from update()'s tick and from the end of
     // every turn, so a wait that was not ready yet is retried without the caller having to know when it ends.
     function pumpSayQueue() {
       if (!sayQueue.length) return;
-      if (micPhase !== 'idle') { logEvent('say_wait', { reason: 'busy', micPhase, queued: sayQueue.length }); return; }
+      if (!micFree()) { logEvent('say_wait', { reason: 'busy', micPhase, queued: sayQueue.length }); return; }
       if (!visible()) { logEvent('say_wait', { reason: idle() ? 'app_paused' : 'page_hidden', queued: sayQueue.length }); return; }
       const msg = sayQueue.shift();
       logEvent('say_speak', { taskId: msg.taskId, kind: msg.pushKind, chars: msg.content.length });
@@ -565,24 +656,44 @@ W['voice-chat'] = {
     function onSay(item) {
       if (!alive) return;
       logEvent('say_received', { taskId: item.taskId, kind: item.kind, chars: item.say.length });
-      const msg = { role: 'assistant', content: item.say, source: 'push', raw: item.raw, pushKind: item.kind, taskId: item.taskId };
-      messages.push(msg);
+      // A real answer for a taskId whose bubble is already on screen (the immediate ack the relay sent back
+      // for the same turn) replaces that bubble's text in place instead of adding a second one, so the two
+      // don't read like two separate replies.
+      const existing = item.taskId ? messages.find((m) => m.role === 'assistant' && m.taskId === item.taskId) : null;
+      let msg;
+      if (existing) {
+        existing.content = item.say;
+        existing.source = 'push';
+        existing.raw = item.raw;
+        existing.pushKind = item.kind;
+        existing.error = null;
+        msg = existing;
+      } else {
+        msg = { role: 'assistant', content: item.say, source: 'push', raw: item.raw, pushKind: item.kind, taskId: item.taskId };
+        messages.push(msg);
+      }
       renderMessages();
-      sayQueue.push(msg);
+      // A second say for a taskId already queued (not yet spoken) replaces that queued entry's content above but
+      // must not also queue a second read of the same bubble.
+      if (!sayQueue.includes(msg)) sayQueue.push(msg);
       pumpSayQueue();
     }
     voiceChatSayReceivers.add(onSay);
+    flushSayPending();
 
-    function speak(answerMsg, text, sttEngine) {
+    function speak(answerMsg, text, sttEngine, question = '') {
       const chatMs = answerMsg.timings?.chatMs ?? null;
       if (typeof Android === 'undefined' || typeof Android.voiceSpeak !== 'function') {
-        endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs });
+        endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, question });
         return;
       }
       const utteranceId = ++ttsUtteranceCounter;
       pendingUtteranceId = utteranceId;
       let ttsFirstSoundMs = null;
       setMicPhase('speaking');
+      // Tells the mic on/off loop's own session (TalkSession.kt's Mode.EXTERNAL) to pause streaming and watch
+      // for barge-in while this reply plays, same as its Mode.INTERNAL talk.js counterpart does for its own TTS.
+      if (convoWanted) native('voiceChatListenSetSpeaking', true);
       const clean = filterForSpeech(text);
       const playbackStart = performance.now();
       ttsPlaybackStart = playbackStart;
@@ -596,10 +707,11 @@ W['voice-chat'] = {
         const playbackMs = Math.round(performance.now() - playbackStart);
         logEvent('tts_timeout', { utteranceId, playbackMs });
         native('voiceSpeakStop');
+        if (convoWanted) native('voiceChatListenSetSpeaking', false);
         voiceTtsHandlers.delete(utteranceId);
         pendingUtteranceId = 0;
         ttsTimeoutHandle = 0;
-        setMicPhase('idle');
+        setMicPhase(convoWanted ? 'listening' : 'idle');
         turnStart = 0;
         sttMs = null;
         sttEngineId = null;
@@ -611,13 +723,14 @@ W['voice-chat'] = {
           voiceTtsHandlers.delete(utteranceId);
           if (pendingUtteranceId === utteranceId) pendingUtteranceId = 0;
           if (ttsTimeoutHandle) { clearTimeout(ttsTimeoutHandle); ttsTimeoutHandle = 0; }
+          if (convoWanted) native('voiceChatListenSetSpeaking', false);
           const playbackMs = Math.round(performance.now() - playbackStart);
           if (r.kind === 'error') {
             logEvent('tts_error', { utteranceId, ttsEngine: r.engineId || engines.selected?.tts || '', error: r.error || '', playbackMs });
           } else {
             logEvent('tts_end', { utteranceId, ttsEngine: r.engineId || engines.selected?.tts || '', ttsFirstSoundMs, playbackMs });
           }
-          endTurn(answerMsg, { sttEngine, ttsEngine: r.engineId || engines.selected?.tts, ttsFirstSoundMs, chatMs, error: r.kind === 'error' ? (r.error || '') : '' });
+          endTurn(answerMsg, { sttEngine, ttsEngine: r.engineId || engines.selected?.tts, ttsFirstSoundMs, chatMs, error: r.kind === 'error' ? (r.error || '') : '', question });
         }
       });
       const started = native('voiceSpeak', utteranceId, clean || text);
@@ -625,8 +738,9 @@ W['voice-chat'] = {
         voiceTtsHandlers.delete(utteranceId);
         pendingUtteranceId = 0;
         if (ttsTimeoutHandle) { clearTimeout(ttsTimeoutHandle); ttsTimeoutHandle = 0; }
+        if (convoWanted) native('voiceChatListenSetSpeaking', false);
         logEvent('tts_error', { utteranceId, ttsEngine: engines.selected?.tts || '', error: 'voiceSpeak bridge call failed', playbackMs: 0 });
-        endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs });
+        endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, question });
       }
     }
 
@@ -638,7 +752,7 @@ W['voice-chat'] = {
       const history = messages
         .slice(0, -1)
         .slice(-MAX_HISTORY_TURNS)
-        .map((m) => ({ role: m.role, text: m.content }));
+        .map((m) => (m.taskId ? { role: m.role, text: m.content, taskId: m.taskId } : { role: m.role, text: m.content }));
 
       setMicPhase('thinking');
       const requestId = ++chatRequestCounter;
@@ -664,7 +778,7 @@ W['voice-chat'] = {
           const answerMsg = { role: 'assistant', content: '', error: errorText };
           messages.push(answerMsg);
           renderMessages();
-          endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText });
+          endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText, question: userMsg.content });
         } else if (r.status === 503 && parsed?.error === 'offline') {
           // AgentLink.request() on the phone side made up this reply itself (no USB, no Wi-Fi route answered);
           // the agent process was never actually reached, unlike every other non-2xx status below.
@@ -674,7 +788,7 @@ W['voice-chat'] = {
           const answerMsg = { role: 'assistant', content: '', error: errorText };
           messages.push(answerMsg);
           renderMessages();
-          endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText });
+          endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText, question: userMsg.content });
         } else if (r.status < 200 || r.status >= 300) {
           noteConnection(true);
           const errorText = relayErrorText(parsed?.error) || parsed?.error || tp('The computer reported an error.');
@@ -682,7 +796,7 @@ W['voice-chat'] = {
           const answerMsg = { role: 'assistant', content: '', error: errorText };
           messages.push(answerMsg);
           renderMessages();
-          endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText });
+          endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText, question: userMsg.content });
         } else if (typeof parsed?.reply !== 'string' || !parsed.reply.trim()) {
           noteConnection(true);
           const errorText = tp('Could not understand the computer\'s reply.');
@@ -690,16 +804,16 @@ W['voice-chat'] = {
           const answerMsg = { role: 'assistant', content: '', error: errorText };
           messages.push(answerMsg);
           renderMessages();
-          endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText });
+          endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs, error: errorText, question: userMsg.content });
         } else {
           noteConnection(true);
           logEvent('chat_result', { requestId, ok: true, status: r.status, error: '', reply: parsed.reply.trim(), chatMs, model: parsed.model || '', taskId: parsed.taskId || '' });
           const ackText = mode === 'relay' ? relayAckText(parsed.ackKey) : null;
-          const answerMsg = { role: 'assistant', content: ackText || parsed.reply.trim() };
+          const answerMsg = { role: 'assistant', content: ackText || parsed.reply.trim(), taskId: parsed.taskId ? String(parsed.taskId) : '' };
           messages.push(answerMsg);
           answerMsg.timings = { chatMs };
           renderMessages();
-          speak(answerMsg, answerMsg.content, sttEngine);
+          speak(answerMsg, answerMsg.content, sttEngine, userMsg.content);
         }
       });
       const accepted = native('postVoiceChat', requestId, path, body, CHAT_TIMEOUT_MS);
@@ -711,69 +825,93 @@ W['voice-chat'] = {
         const answerMsg = { role: 'assistant', content: '', error: errorText };
         messages.push(answerMsg);
         renderMessages();
-        endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs: 0, error: errorText });
+        endTurn(answerMsg, { sttEngine, ttsEngine: engines.selected?.tts, chatMs: 0, error: errorText, question: userMsg.content });
       }
     }
 
-    function onSttEvent(r) {
-      if (!alive) return;
-      const kind = r.kind;
-      if (kind === 'started') {
-        setMicPhase('listening');
-        partialText = '';
-        partialRow.hidden = true;
-      } else if (kind === 'partial') {
-        partialText = String(r.text || '');
-        partialRow.textContent = partialText;
-        partialRow.hidden = !partialText;
-      } else if (kind === 'final') {
-        voiceSttHandlers.delete(sttSession);
-        sttSession = 0;
-        partialRow.hidden = true;
-        const text = String(r.text || '').trim();
-        sttMs = Number(r.ms) || null;
-        sttEngineId = r.engineId || engines.selected?.stt || null;
-        logEvent('stt_result', { sttEngine: sttEngineId || '', sttMs: sttMs || 0, text });
-        if (!text) { setMicPhase('idle'); turnStart = 0; return; }
-        sendToAgent(text, sttEngineId);
-      } else if (kind === 'error') {
-        voiceSttHandlers.delete(sttSession);
-        sttSession = 0;
-        partialRow.hidden = true;
-        logEvent('stt_error', { sttEngine: engines.selected?.stt || '', error: r.error || '' });
-        setMicPhase('idle');
-        turnStart = 0;
-      }
+    function clearConvoRetryTimer() {
+      if (convoRetryTimer) { clearTimeout(convoRetryTimer); convoRetryTimer = 0; }
     }
 
-    let recordStart = 0;
-    mic.addEventListener('pointerdown', (e) => {
+    // A server/mic failure (ws unreachable, closed, or RECORD_AUDIO lost) ends the native session (see
+    // TalkSession.kt's endSession()), but the conversation itself should not just stop — a short note is shown
+    // (native already sends a message) and listening is retried on its own, as long as the mic hasn't been
+    // tapped off in the meantime.
+    function scheduleConvoRetry() {
+      clearConvoRetryTimer();
+      convoRetryTimer = setTimeout(() => {
+        convoRetryTimer = 0;
+        if (!convoWanted || !visible()) return;
+        native('voiceChatListenStart');
+      }, 2000);
+    }
+
+    function startConversation() {
+      if (!hasBridge()) return;
+      convoWanted = true;
+      clearConvoRetryTimer();
+      const started = native('voiceChatListenStart');
+      if (started === true) { setMicPhase('listening'); logEvent('convo_started', {}); }
+      // false: either already running (the next onVoiceChatListenEvent resyncs this widget) or the mic
+      // permission prompt just went up, which answers later on its own (native then starts for real and
+      // delivers 'listening', or leaves this exactly as it was for the user to tap again).
+    }
+    function stopConversation() {
+      convoWanted = false;
+      clearConvoRetryTimer();
+      native('voiceChatListenStop');
+      logEvent('convo_stopped', {});
+      // micPhase flips to 'idle' once native confirms with its 'ended' event (see onConvoListen below), same
+      // as talk.js's own mainBtn waits for 'ended' instead of assuming the stop took effect immediately.
+    }
+    mic.addEventListener('click', () => {
       haptic();
-      e.preventDefault();
-      if (!hasBridge() || micDown || sttSession) return;
-      micDown = true;
-      const sessionId = ++sttSessionCounter;
-      turnStart = performance.now();
-      recordStart = turnStart;
-      const started = native('voiceSttStart', sessionId);
-      if (started !== true) { micDown = false; turnStart = 0; return; }
-      sttSession = sessionId;
-      voiceSttHandlers.set(sessionId, onSttEvent);
-      setMicPhase('listening');
-      logEvent('record_start', { sttEngine: engines.selected?.stt || '' });
+      if (!convoWanted) startConversation(); else stopConversation();
     });
-    function releaseMic() {
-      if (!micDown) return;
-      micDown = false;
-      logEvent('record_end', { recordMs: recordStart ? Math.round(performance.now() - recordStart) : 0 });
-      if (sttSession) {
-        setMicPhase('transcribing');
-        native('voiceSttStop', sttSession);
+
+    function onConvoListen(r) {
+      if (!alive) return;
+      switch (r.kind) {
+        case 'listening':
+          convoWanted = true; // confirms a session that just finished a mic-permission prompt, too
+          setMicPhase('listening');
+          break;
+        case 'final': {
+          const text = String(r.text || '').trim();
+          logEvent('stt_result', { sttEngine: 'turn_end_listen', sttMs: 0, text });
+          if (!text) break; // nothing came of this turn; TalkSession.kt keeps listening on its own
+          turnStart = performance.now();
+          setMicPhase('thinking');
+          sendToAgent(text, 'turn_end_listen');
+          break;
+        }
+        case 'bargein':
+          // The user started talking while a reply was being read; TalkSession.kt already paused that reply's
+          // barge-in guard and is listening again — stop reading the reply on this side too.
+          logEvent('convo_bargein', {});
+          native('voiceSpeakStop');
+          if (ttsTimeoutHandle) { clearTimeout(ttsTimeoutHandle); ttsTimeoutHandle = 0; }
+          if (pendingUtteranceId) { voiceTtsHandlers.delete(pendingUtteranceId); pendingUtteranceId = 0; }
+          turnStart = 0; sttMs = null; sttEngineId = null;
+          setMicPhase('listening');
+          break;
+        case 'ended':
+          setMicPhase('idle');
+          break;
+        case 'error': {
+          const message = String(r.message || tp('Could not reach the computer.'));
+          logEvent('convo_error', { message });
+          messages.push({ role: 'assistant', content: '', error: message });
+          renderMessages();
+          setMicPhase('idle');
+          if (convoWanted) scheduleConvoRetry();
+          break;
+        }
+        default:
+          break;
       }
     }
-    mic.addEventListener('pointerup', releaseMic);
-    mic.addEventListener('pointercancel', releaseMic);
-    mic.addEventListener('pointerleave', releaseMic);
+    voiceChatListenReceivers.add(onConvoListen);
 
     clearBtn.addEventListener('click', () => {
       haptic();
@@ -904,9 +1042,11 @@ W['voice-chat'] = {
         renderModeButtons();
         if (!visible()) {
           const reason = idle() ? 'app_paused' : 'page_hidden';
-          if (sttSession) {
-            logEvent('stt_cancelled', { reason });
-            native('voiceSttCancel', sttSession); voiceSttHandlers.delete(sttSession); sttSession = 0; micDown = false;
+          if (convoWanted) {
+            logEvent('convo_stopped', { reason });
+            convoWanted = false;
+            clearConvoRetryTimer();
+            native('voiceChatListenStop');
           }
           if (pendingUtteranceId) {
             const playbackMs = ttsPlaybackStart ? Math.round(performance.now() - ttsPlaybackStart) : 0;
@@ -925,7 +1065,9 @@ W['voice-chat'] = {
       destroy() {
         alive = false;
         voiceChatSayReceivers.delete(onSay);
-        if (sttSession) { native('voiceSttCancel', sttSession); voiceSttHandlers.delete(sttSession); sttSession = 0; }
+        voiceChatListenReceivers.delete(onConvoListen);
+        clearConvoRetryTimer();
+        if (convoWanted) { convoWanted = false; native('voiceChatListenStop'); }
         if (pendingUtteranceId) { native('voiceSpeakStop'); voiceTtsHandlers.delete(pendingUtteranceId); pendingUtteranceId = 0; }
         if (ttsTimeoutHandle) { clearTimeout(ttsTimeoutHandle); ttsTimeoutHandle = 0; }
         if (testRunning) { testStopRequested = true; if (testSession) { native('voiceSttCancel', testSession); voiceSttHandlers.delete(testSession); testSession = 0; } }

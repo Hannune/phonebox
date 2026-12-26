@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -64,10 +65,15 @@ class AndroidSpeechSttEngine(
     private val callback: VoiceSttCallback,
 ) : VoiceSttEngine {
     override val id: String = "android_builtin"
+    /** sttspeed test build only (2026-12-19): lets the test screen time onRmsChanged/onEndOfSpeech without
+     * adding a new [VoiceSttCallback] kind that every other caller would have to ignore. Null (no-op) otherwise. */
+    var onRmsChanged: ((Float) -> Unit)? = null
+    var onEndOfSpeechAt: ((Long) -> Unit)? = null
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var activeSession: String? = null
     private var waitingForPermission: String? = null
+    private var focusHeld = false
     private val timeLimit = Runnable { recognizer?.stopListening() }
 
     override fun prepare(): Boolean = SpeechRecognizer.isRecognitionAvailable(activity)
@@ -109,13 +115,14 @@ class AndroidSpeechSttEngine(
         }
         recognizer = r
         activeSession = sessionId
+        if (!focusHeld) { AudioFocusGate.acquire(activity, AudioFocusGate.Kind.EXCLUSIVE); focusHeld = true }
         val startedAt = System.nanoTime()
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) = callback(sessionId, "started", "", "", id, 0L)
             override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onRmsChanged(rmsdB: Float) { onRmsChanged?.invoke(rmsdB) }
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+            override fun onEndOfSpeech() { onEndOfSpeechAt?.invoke(SystemClock.elapsedRealtime()) }
             override fun onError(error: Int) {
                 if (activeSession == sessionId) end()
                 callback(sessionId, "error", "", "Speech recognition error: $error", id, 0L)
@@ -155,6 +162,7 @@ class AndroidSpeechSttEngine(
         recognizer?.let { it.cancel(); it.destroy() }
         recognizer = null
         activeSession = null
+        if (focusHeld) { AudioFocusGate.release(activity); focusHeld = false }
     }
 
     private fun first(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""

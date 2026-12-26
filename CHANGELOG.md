@@ -1,5 +1,14 @@
 # Changelog
 
+## Hannune fork additions
+
+On top of upstream, not yet merged back: no timeout on approval prompts (a prompt waits for a phone answer
+indefinitely instead of giving up after a fixed delay), a screen listing past approval requests, an approval
+notification that still reaches the phone when the app is closed, a chat folder picker and photo/file attachments
+for the voice conversation widget's typed-chat path, and storing approval history under the agent's `--config`
+path so it survives a container or install swap instead of living next to a path that can be wiped out from under
+it. See the [Hannune fork section of the README](README.md#why-i-forked-it) for status and how each one works.
+
 ## Unreleased
 
 - **Disconnect a phone (#1376, [braindead2408](https://github.com/braindead2408))**: Settings › System › Phones has a

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Typed chat's "Take photo" button: the only folder the FileProvider below hands out is this cache
+     subfolder, and only to the system camera app this activity itself launched. -->
+<paths>
+    <cache-path name="chat_attach" path="chat-attach/" />
+</paths>

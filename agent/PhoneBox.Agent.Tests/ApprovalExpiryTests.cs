@@ -55,6 +55,27 @@ public sealed class ApprovalExpiryTests : IDisposable
         Assert.Empty(_store.Snapshot());
     }
 
+    [Fact]
+    public async Task ARestartedAgentHasNoMemoryOfWhatThePreviousOneWasWaitingOn()
+    {
+        // ApprovalStore keeps pending requests only in memory (2026-12-25): restarting the agent process means a
+        // brand new store with nothing carried over, so a request a previous process was waiting on cannot be
+        // answered after the restart — it never makes it into this new store's Snapshot()/history at all. The
+        // computer side is not left stuck either: its curl was blocked on that same process's TCP connection, which
+        // the OS closes the moment the process exits, so Claude Code's own fallback UI takes over as usual.
+        using var abort = new CancellationTokenSource();
+        var pending = _store.AskAsync(Request(_clock.Now + 60_000), abort.Token);
+        Assert.Single(_store.Snapshot());
+
+        var restarted = new ApprovalStore(new PushStore(NullLogger<PushStore>.Instance, Path.Combine(_dir, "events2.json")),
+            NullLogger<ApprovalStore>.Instance, _clock);
+        Assert.Empty(restarted.Snapshot());
+        Assert.False(restarted.Decide("test", "allow"));
+
+        abort.Cancel();
+        Assert.Null(await pending);
+    }
+
     public void Dispose()
     {
         Interlocked.Exchange(ref ApprovalStore.PhoneLastSeen, _phone);

@@ -30,6 +30,10 @@
     <string name="bridge_send_too_large">Prea lung pentru a fi trimis (limita este 64 KiB)</string>
     <string name="bridge_notifications_switch">Afișează notificările pe Mac</string>
     <string name="bridge_notifications_help">Apelurile, mesajele și notificările aplicațiilor apar pe Mac cu textul lor. Alege aplicații individuale sau activează Toate aplicațiile. Activează și notificările telefonului în setările Punte cu telefonul de pe Mac.</string>
+    <string name="approval_notify_watch_channel">Cereri de permisiune ale agentului IA</string>
+    <string name="approval_notify_watch_title">PhoneBox conectat · Te vom anunța când apare o nouă cerere de permisiune</string>
+    <string name="approval_notify_channel">Cerere de permisiune a agentului IA</string>
+    <string name="approval_notify_title">%1$s are nevoie de permisiunea ta</string>
     <string name="bridge_media_switch">Afișează muzica telefonului în „În redare”</string>
     <string name="bridge_media_help">Melodia redată pe acest telefon apare în widgetul „În redare” când computerul nu redă nimic, iar butoanele widgetului o controlează. Nu părăsește niciodată telefonul. Necesită acces la notificări.</string>
     <string name="bridge_access_missing">Accesul la notificări nu este permis încă. PhoneBox are nevoie de el ca să-ți vadă notificările.</string>

@@ -15,6 +15,12 @@ class HaVoiceTts(private val context: Context, private val speechChanged: (Boole
     @Volatile private var utteranceGeneration = 0L
     private var pendingText: String? = null
     private var pendingLang: String? = null
+    private var focusHeld = false
+
+    // speak()/ready()/stop()/destroy() and the UtteranceProgressListener callbacks below all run inside main.post,
+    // so a plain Boolean (not Atomic) is safe here.
+    private fun takeFocus() { if (!focusHeld) { AudioFocusGate.acquire(context, AudioFocusGate.Kind.TRANSIENT); focusHeld = true } }
+    private fun dropFocus() { if (focusHeld) { AudioFocusGate.release(context); focusHeld = false } }
 
     fun speak(text: String, lang: String): Boolean {
         val clean = text.trim().take(MAX_CHARS)
@@ -56,6 +62,7 @@ class HaVoiceTts(private val context: Context, private val speechChanged: (Boole
         tts?.stop()
         pendingText = null
         pendingLang = null
+        dropFocus()
         speechChanged(false)
     }
 
@@ -68,6 +75,7 @@ class HaVoiceTts(private val context: Context, private val speechChanged: (Boole
             initialized = false
             pendingText = null
             pendingLang = null
+            dropFocus()
         }
     }
 
@@ -94,15 +102,17 @@ class HaVoiceTts(private val context: Context, private val speechChanged: (Boole
                 main.post { if (utteranceGeneration == generation && utteranceId == expectedUtteranceId) speechChanged(true) }
             }
             override fun onDone(utteranceId: String?) {
-                main.post { if (utteranceGeneration == generation && utteranceId == expectedUtteranceId) speechChanged(false) }
+                main.post { dropFocus(); if (utteranceGeneration == generation && utteranceId == expectedUtteranceId) speechChanged(false) }
             }
             override fun onError(utteranceId: String?) {
-                main.post { if (utteranceGeneration == generation && utteranceId == expectedUtteranceId) speechChanged(false) }
+                main.post { dropFocus(); if (utteranceGeneration == generation && utteranceId == expectedUtteranceId) speechChanged(false) }
             }
         })
         if (utteranceGeneration == generation) {
+            takeFocus()
             speechChanged(true)
             if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) != TextToSpeech.SUCCESS) {
+                dropFocus()
                 speechChanged(false)
             }
         }

@@ -28,12 +28,10 @@
   --ambient: 45, 212, 191;
   --pad-l: max(14px, env(safe-area-inset-left));
   --pad-r: max(14px, env(safe-area-inset-right));
-  /* display.showSystemBars: the app sets these two (in CSS px) to the status/navigation bar height when the
-     bars are shown, and back to 0px when hidden; env(safe-area-inset-top/bottom) does not see them (that is
-     the display cutout only, not the bars), and native View padding on the WebView does not shift its
-     rendered page (measured: content stayed under the status bar with padding set). */
-  --android-system-bars-top: 0px;
-  --android-system-bars-bottom: 0px;
+  /* The status/navigation bars and the on-screen keyboard are kept clear of by MainActivity.applyInsetsToWeb,
+     which resizes the WebView itself (a margin on it) rather than pushing a CSS variable in here - no var is
+     needed on this side any more. env(safe-area-inset-*) still covers the display cutout, which that margin
+     does not touch. */
   color-scheme: dark;
 }
 
@@ -130,8 +128,8 @@ button { font: inherit; color: inherit; background: none; border: 0; }
   position: relative;
   scroll-snap-align: start;
   scroll-snap-stop: always;
-  padding: max(10px, var(--shift-clear-top, 0px), var(--android-system-bars-top, 0px)) var(--pad-r)
-    max(17px, var(--shift-clear-bottom, 0px), calc(var(--android-system-bars-bottom, 0px) + 17px)) var(--pad-l);
+  padding: max(10px, var(--shift-clear-top, 0px)) var(--pad-r)
+    max(17px, var(--shift-clear-bottom, 0px)) var(--pad-l);
 }
 .grid {
   height: 100%;
@@ -162,10 +160,9 @@ button { font: inherit; color: inherit; background: none; border: 0; }
 
 /* ---------- dots, page title, overview ---------- */
 #dots {
-  /* bottom:0 alone sits under a shown 3-button/gesture bar: the WebView draws edge-to-edge and the bars only
-     overlay on top (see --android-system-bars-bottom's comment at the top of this file), so the dots need the
-     same offset .page's own padding already gets. */
-  position: fixed; left: 50%; bottom: var(--android-system-bars-bottom, 0px); transform: translateX(-50%);
+  /* The WebView itself is now sized clear of a shown 3-button/gesture bar (MainActivity.applyInsetsToWeb), so
+     bottom:0 already sits right above it - no extra offset needed here any more. */
+  position: fixed; left: 50%; bottom: 0px; transform: translateX(-50%);
   display: flex; align-items: center; gap: 0; padding: 0 10px 0 4px; z-index: 6;
   max-width: calc(100vw - 16px);
   border-radius: 999px; border: 1px solid transparent;
@@ -185,7 +182,7 @@ body.dots-hidden #dots { display: none; }
 #dots .dot-ic, #dots .dot-nm { display: none; }
 #dots.pagebar {
   gap: 4px; padding: 4px; border-color: var(--line); background: rgba(14, 17, 22, 0.94);
-  border-radius: 16px; bottom: max(6px, var(--android-system-bars-bottom, 0px)); max-width: calc(100vw - 12px); overflow: hidden;
+  border-radius: 16px; bottom: 6px; max-width: calc(100vw - 12px); overflow: hidden;
 }
 #dots.pagebar .dot {
   width: auto; height: 40px; min-width: 0; max-width: 140px; flex: 0 1 auto; gap: 6px; padding: 0 12px;
@@ -305,10 +302,10 @@ body.controls-top .battery-reminder { top: 84px; }
 
 #overview {
   position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 15;
-  /* like .page (style.css:133-134): without the system status/nav bar insets, a one- or two-line header
-     (after the ov-head wrap fix below) starts high enough to be clipped by the status bar. */
-  padding: max(12px, var(--android-system-bars-top, 0px)) var(--pad-r)
-    max(14px, var(--android-system-bars-bottom, 0px)) var(--pad-l);
+  /* The WebView itself is now sized clear of the status/nav bars (MainActivity.applyInsetsToWeb), so top:0/
+     bottom:0 here already start right at the edge of that area; the 28px/14px below are just design headspace
+     (the one- or two-line header's own clearance), not bar clearance. */
+  padding: 28px var(--pad-r) 14px var(--pad-l);
   background: #06080b; display: flex; flex-direction: column; gap: 10px;
 }
 .ov-head { font-size: 15px; font-weight: 700; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px; row-gap: 8px; }
@@ -345,14 +342,14 @@ body.controls-top .battery-reminder { top: 84px; }
 .ov-name b { color: var(--muted); font-weight: 600; }
 
 #offline {
-  /* top:8px alone sits mostly behind the real status bar when it's shown (same cause as #dots, style.css:164-173's
-     comment): the pill needs the same --android-system-bars-top clearance .page's own padding already gets. */
-  position: fixed; top: max(8px, var(--android-system-bars-top, 0px)); right: var(--pad-r); z-index: 6; display: none;
+  /* The WebView itself is now sized clear of a shown status bar (MainActivity.applyInsetsToWeb), so top:0 would
+     already be below it; 28px is just the same design drop #overview etc. use (a one-line pill needs some air). */
+  position: fixed; top: 28px; right: var(--pad-r); z-index: 6; display: none;
   font-size: 11.5px; padding: 3px 10px; border-radius: 99px; background: rgba(239, 68, 68, .18); color: #fca5a5;
 }
 body.offline #offline { display: flex; align-items: center; gap: 5px; }
 /* Wake-on-LAN: under the offline pill, only while the PC is unreachable (main.js shows it when the app can wake it) */
-#wake { position: fixed; top: calc(max(8px, var(--android-system-bars-top, 0px)) + 30px); right: var(--pad-r); z-index: 6; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 280px; }
+#wake { position: fixed; top: 58px; right: var(--pad-r); z-index: 6; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 280px; }
 body.night #wake { z-index: 31; }
 /* on the night screen (and AOD) the button stays usable but wears the night colours, and drifts with the night clock
    when pixel shift is on: a bright pill in one place all night would mark an OLED screen (#1275) */
@@ -368,6 +365,66 @@ body.night.shifted #wake { right: calc(var(--pad-r) + 4vmin); transform: transla
 #wake .note:empty { display: none; }
 .ico { width: 1em; height: 1em; vertical-align: -0.15em; flex: none; }
 .ico.m { margin-right: .35em; }
+
+/* ---------- past approval requests ---------- */
+/* top-right, the same corner #offline/#wake already use for fixed chrome: visible on every page without opening
+   the overview or settings (#1 feedback: "where's the notifications page? I can't find it" — it must be obvious at a glance). A
+   widget's own content (e.g. the clock's "status" line) can start right at the top-left edge, so the top-left
+   corner was tried first and rejected: it landed on top of that text in the boss's own layout.
+   The plain top edge (no extra drop) was tried next and rejected too: on a real page lineup it collided with the
+   voice-chat widget's own settings shortcut and the system page's processor name — both also claim the top-right
+   corner on their first row, so the button needs the same "drop below whatever else is already there" distance
+   #offline/#wake already use (170px, not measured, just generous) even with nothing else on screen. */
+#apHistBtn {
+  position: fixed; top: 198px; right: var(--pad-r); z-index: 6;
+  height: 28px; border-radius: 99px; display: flex; align-items: center; gap: 5px; justify-content: center;
+  border: 1px solid rgba(255, 255, 255, .18); background: rgba(255, 255, 255, .08); color: var(--text, #fff);
+  font-size: 11.5px; padding: 0 11px;
+}
+#apHistBtn .ico { width: 14px; height: 14px; flex: none; }
+body.night #apHistBtn { display: none; }
+/* #offline and (below it) #wake also claim this corner while the PC is unreachable: drop below both as well. */
+body.offline #apHistBtn { top: 368px; }
+/* docked top page bar (#dots.pagebar-docked.controls-top) spans the full width at the same corner: drop below it */
+body.pagebar-docked.controls-top #apHistBtn { top: calc(var(--pb-h, 52px) + 176px); }
+body.pagebar-docked.controls-top.offline #apHistBtn { top: calc(var(--pb-h, 52px) + 346px); }
+#apHist, .ah-detail {
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 91; background: #06080b;
+  display: flex; flex-direction: column;
+  /* The WebView itself is now sized clear of the bars (MainActivity.applyInsetsToWeb); 28px/14px below are
+     just the same design headspace #overview/#offline/#apHistBtn use, not bar clearance. */
+  padding: 28px var(--pad-r) 14px var(--pad-l);
+}
+#apHist[hidden], .ah-detail[hidden] { display: none; }
+.ah-head { flex: none; display: flex; align-items: center; gap: 10px; padding-bottom: 10px; font-size: 16px; font-weight: 700; }
+.ah-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ah-back { flex: none; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 0; }
+.ah-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.ah-item {
+  display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--card); color: var(--text); text-align: start; font: inherit;
+}
+.ah-item.pending { border-color: rgba(var(--ambient), .8); box-shadow: 0 0 0 2px rgba(var(--ambient), .25); }
+.ah-item.missed { border-color: rgba(245, 158, 11, .45); }
+.ah-item.pcfirst { border-color: var(--line); }
+.ah-row1 { display: flex; align-items: baseline; gap: 8px; }
+.ah-row1 b { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.ah-time { flex: none; font-size: 11.5px; color: var(--muted); }
+.ah-tool { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ah-outcome { font-size: 12px; }
+.ah-outcome.ok { color: #86efac; }
+.ah-outcome.deny { color: #f87171; }
+.ah-outcome.missed { color: #fbbf24; }
+.ah-outcome.neutral { color: var(--muted); }
+.ah-empty, .ah-unreachable { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--muted); font-size: 14px; padding: 24px; }
+.ah-detail-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.ah-detail-meta { font-size: 12.5px; color: var(--muted); }
+.ah-detail-text {
+  font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 0;
+}
+.ah-detail-text:empty { display: none; }
+.ah-detail-note { font-size: 13px; color: var(--muted); padding: 10px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
 
 /* ---------- calm page switching ---------- */
 #navCard {
@@ -2221,7 +2278,8 @@ body[data-theme="white"] .cpt-bar { background: var(--line); }
 .im-cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 10px 6px; font-size: 12px; background: linear-gradient(transparent, rgba(0, 0, 0, .75)); }
 
 /* ---------- permission prompt ---------- */
-#approval { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 90; background: rgba(4, 5, 8, .88); display: flex; align-items: center; justify-content: center; padding: 14px var(--pad-r) 14px var(--pad-l); }
+#approval { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 90; background: rgba(4, 5, 8, .88); display: flex; align-items: center; justify-content: center;
+  padding: 14px var(--pad-r) 14px var(--pad-l); }
 .ap-card {
   width: 100%; height: 100%; display: flex; flex-direction: column; gap: 6px; padding: 14px 18px;
   border-radius: 22px; background: #10131a; border: 1px solid rgba(217, 119, 87, .55);
@@ -2276,6 +2334,18 @@ body[data-theme="white"] .cpt-bar { background: var(--line); }
   color: var(--text); font: inherit; font-size: 15px; -webkit-user-select: text; user-select: text; }
 .ap-custom input:focus { outline: none; border-color: rgba(34, 197, 94, .5); }
 .ap-custom .ap-btn { min-width: 0; padding: 12px 18px; font-size: 15px; }
+
+/* Portrait (the default phone orientation): the landscape .ap-btn fixed width (min-width: 150px) pushed the
+   right-hand button off the narrow screen, and the left-hand label (.ap-time) got squeezed into the leftover
+   space one or two letters at a time, unreadable (2026-12-24 captures 24_pending_card.png, 27_allow_tap2.png).
+   The label now gets its own full-width row first (flex: 1 0 100% forces a line break), and the buttons share
+   equal width below it so everything fits on screen. Landscape (.ap-btn's fixed width, side by side) is outside
+   this block and stays as it was. */
+@media (orientation: portrait) {
+  .ap-foot { flex-wrap: wrap; row-gap: 10px; }
+  .ap-foot > .ap-time { flex: 1 0 100%; white-space: normal; }
+  .ap-foot > .ap-btn { flex: 1 1 0; min-width: 0; padding: 14px 8px; }
+}
 
 /* ---------- night ---------- */
 #night { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 30; background: #000; display: none; flex-direction: column; align-items: center; justify-content: center; color: #4a3a33; }
@@ -2567,6 +2637,19 @@ html.beat-3 .dc-mic.on { opacity: .7; }
   .w.ha-voice .dc-text { max-height: 22cqh; margin-top: 2px; font-size: 11px; }
   .w.ha-voice .dc-note { max-height: 16cqh; margin-top: 2px; font-size: 11px; }
 }
+/* long-press hidden "speech recognition speed test" screen (2026-12-19), same box as the mic/said/note above */
+.sv-view { position: relative; display: flex; flex-direction: column; gap: 6px; width: 100%; height: 100%; padding: 8px; overflow-y: auto; box-sizing: border-box; }
+.sv-close { position: absolute; top: 4px; right: 4px; z-index: 1; border: 0; background: transparent; color: var(--muted); padding: 4px 6px; }
+.sv-close .ico { width: 18px; height: 18px; }
+.sv-sentence { font-size: 20px; font-weight: 700; text-align: center; padding: 14px 26px 6px; }
+.sv-grid { display: flex; flex-direction: column; gap: 3px; }
+.sv-row { display: flex; align-items: center; gap: 4px; }
+.sv-rowlabel { flex: 1; min-width: 0; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sv-cell { flex: none; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; color: var(--text); }
+.sv-cell.done { background: var(--ok, #22c55e); border-color: transparent; color: #fff; }
+.sv-cell.cur { border-color: var(--info, #60a5fa); color: var(--info, #60a5fa); font-weight: 700; }
+.sv-status { font-size: 12px; color: var(--muted); white-space: pre-wrap; }
+.sv-result { white-space: pre-wrap; }
 .dc-text { margin-top: 10px; font-size: 16px; max-width: 100%; max-height: 4.2em; overflow-y: auto; touch-action: pan-y; word-break: break-word; }
 .dc-text:empty { display: none; }
 .dc-note { margin-top: 6px; font-size: 13px; color: var(--muted); }
@@ -2590,10 +2673,10 @@ html.beat-3 .dc-mic.on { opacity: .7; }
 .dt-key.mod.on { color: var(--text); background: rgba(167, 139, 250, .25); border-color: rgba(167, 139, 250, .6); }
 /* Settings › Display › controls at the top (#181): the page dots and the Allow / Deny buttons move up, for a panel that
    stands below the screen, where the bottom edge is hard to reach */
-body.controls-top #dots { bottom: auto; top: var(--android-system-bars-top, 0px); }
+body.controls-top #dots { bottom: auto; top: 0px; }
 body.controls-top #ptitle { top: 34px; }
 /* the space the dots need moves from the bottom to the top */
-body.controls-top .page { padding-top: max(17px, var(--shift-clear-top, 0px), calc(var(--android-system-bars-top, 0px) + 17px)); padding-bottom: max(10px, var(--android-system-bars-bottom, 0px)); }
+body.controls-top .page { padding-top: max(17px, var(--shift-clear-top, 0px)); padding-bottom: 10px; }
 /* the header stays first; the buttons come right after it, above the request */
 body.controls-top .ap-head { order: -2; }
 body.controls-top .ap-foot { order: -1; margin-bottom: 4px; }
@@ -3031,10 +3114,14 @@ body.e-ink :is(.w-onair.on .oa-sign, .dc-mic.on) {
 .pfl-add:active, .pfl-remove:active { background: rgba(255, 255, 255, .18); }
 
 /* voice-chat widget: a full-screen tap-and-hold conversation (chat view) with a model-picker screen
-   (settings view) behind a button, not a page/back-stack concept. The bottom bar keeps clear of the
-   Android system bars the same way the rest of the panel does (--android-system-bars-bottom). */
+   (settings view) behind a button, not a page/back-stack concept. The WebView itself is already sized clear of
+   the system bars (MainActivity.applyInsetsToWeb), so the bottom bar needs no extra padding for them. */
 .w-voice-chat { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; touch-action: pan-x pan-y; }
-.w-voice-chat .w-head { display: flex; align-items: center; gap: 8px; flex: none; }
+.w-voice-chat .w-head { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; }
+/* #offline (style.css above) is a fixed pill at the same top-right corner as this settings button; when
+   voice-chat sits at the top of its page the two overlap. Reserve the pill's own height so the header
+   drops clear of it instead — only while it's actually shown (body.offline), so nothing moves otherwise. */
+body.offline .w-voice-chat .w-head { margin-top: 30px; }
 .vc-current { flex: 1; min-width: 0; font-size: 11px; color: var(--muted); word-break: break-word; overflow-wrap: anywhere; }
 .vc-settings-btn, .vc-back { flex: none; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .08); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .vc-settings-btn:active, .vc-back:active { background: rgba(255, 255, 255, .18); }
@@ -3074,10 +3161,12 @@ body.e-ink :is(.w-onair.on .oa-sign, .dc-mic.on) {
 
 .vc-bar {
   display: flex; align-items: center; gap: 10px; flex: none;
-  padding-bottom: max(0px, var(--android-system-bars-bottom, 0px));
 }
-.vc-mic { flex: 1; min-height: 52px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, .08); color: var(--text); font-size: 14px; font-weight: 600; padding: 0 16px; white-space: normal; word-break: break-word; touch-action: none; }
-.vc-mic:active, .vc-mic-active { background: rgba(239, 68, 68, .28); border-color: rgba(239, 68, 68, .55); }
+/* On/off button (2026-12-20): bigger than usual so it's visible at a glance while driving hands-free, with
+   on (red), thinking/answering (blue), and off (default) told apart clearly by color. */
+.vc-mic { flex: 1; min-height: 76px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .08); color: var(--text); font-size: 18px; font-weight: 700; padding: 0 16px; white-space: normal; word-break: break-word; }
+.vc-mic:active { background: rgba(255, 255, 255, .18); }
+.vc-mic-on { background: rgba(239, 68, 68, .28); border-color: rgba(239, 68, 68, .55); }
 .vc-mic-busy { background: rgba(76, 141, 255, .22); border-color: rgba(76, 141, 255, .45); }
 .vc-clear { flex: none; min-height: 52px; min-width: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, .08); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .vc-clear:active { background: rgba(255, 255, 255, .18); }
@@ -3089,7 +3178,6 @@ body.e-ink :is(.w-onair.on .oa-sign, .dc-mic.on) {
 
 .vc-settings-view {
   display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; overflow-y: auto;
-  padding-bottom: max(0px, var(--android-system-bars-bottom, 0px));
 }
 .vc-section-title { flex: none; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-top: 6px; }
 .vc-engine-list { display: flex; flex-direction: column; gap: 6px; flex: none; }
@@ -3132,3 +3220,143 @@ body.e-ink :is(.w-onair.on .oa-sign, .dc-mic.on) {
 .vc-test-match { color: #4ade80; font-weight: 600; }
 .vc-test-mismatch { color: #f87171; font-weight: 600; }
 .vc-test-error { color: #f87171; }
+
+/* talk widget: one big hands-free-conversation button, driving-safe (big target, almost no text to read) —
+   reuses the voice-chat widget's own look (.vc-mic's button chrome, .vc-note/.micError's note/error colors)
+   rather than a new design, just centered and scaled up since this screen is nothing else. */
+.w-talk { padding: 14px; display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 14px; min-height: 0; }
+.talk-status { flex: none; text-align: center; font-size: 18px; font-weight: 700; color: var(--text); }
+.talk-error { flex: none; text-align: center; font-size: 13px; color: #f87171; word-break: break-word; overflow-wrap: anywhere; }
+.talk-main-btn {
+  flex: none; min-height: 120px; border: 1px solid var(--line); border-radius: 18px; background: rgba(255, 255, 255, .08);
+  color: var(--text); font-size: 22px; font-weight: 700; padding: 0 16px;
+}
+.talk-main-btn:active { background: rgba(255, 255, 255, .18); }
+.talk-main-btn-active { background: rgba(239, 68, 68, .28); border-color: rgba(239, 68, 68, .55); }
+.talk-note { flex: none; text-align: center; color: var(--muted); font-size: 12.5px; line-height: 1.4; word-break: break-word; overflow-wrap: anywhere; }
+
+/* task-buttons widget: a grid of named buttons that each run a saved prompt; .busy greys a button out while
+   its run is in flight, same grey used for a disabled control elsewhere in this file. */
+.w-task-buttons { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.w-task-buttons .w-head { display: flex; align-items: center; gap: 8px; flex: none; }
+.tbw-add { flex: none; min-height: 32px; min-width: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .08); font-size: 16px; font-weight: 600; }
+.tbw-add:active { background: rgba(255, 255, 255, .18); }
+.tbw-list { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tbw-btn {
+  min-height: 88px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .08);
+  color: var(--text); font-size: 18px; font-weight: 700; text-align: center;
+  display: flex; align-items: center; justify-content: center;
+}
+.tbw-btn-label {
+  white-space: normal; word-break: break-word; overflow-wrap: anywhere; line-height: 1.25;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+.tbw-btn:active { background: rgba(255, 255, 255, .18); }
+.tbw-btn.busy { opacity: .45; background: rgba(255, 255, 255, .04); }
+.tbw-err { flex: none; color: #f87171; font-size: 12.5px; line-height: 1.4; word-break: break-word; overflow-wrap: anywhere; }
+/* inset:0 sits within the WebView's own viewport, which is already resized clear of the keyboard
+   (MainActivity.applyInsetsToWeb), so this sheet lands right above the keyboard on its own - no extra bottom
+   padding needed for it. */
+.tbw-modal { position: fixed; inset: 0; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, .5); z-index: 50; }
+.tbw-card {
+  display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 420px;
+  padding: 14px;
+  border: 1px solid var(--line); border-radius: 14px 14px 0 0; background: var(--panel, #1a1a1a);
+}
+.tbw-sheet-title { font-size: 14px; font-weight: 600; word-break: break-word; overflow-wrap: anywhere; }
+.tbw-input { min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .06); color: var(--text); font-size: 13px; }
+.tbw-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.tbw-btn2 { flex: none; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .08); color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.tbw-btn2:active { background: rgba(255, 255, 255, .18); }
+.tbw-btn2.primary { background: rgba(76, 141, 255, .28); border-color: rgba(76, 141, 255, .55); }
+.tbw-btn2.danger { background: rgba(239, 68, 68, .28); border-color: rgba(239, 68, 68, .55); }
+
+/* activity-list widget: two columns, workers (people) and automations (jobs), each a plain stacked list. */
+.w-activity-list { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.w-activity-list .w-head { flex: none; }
+.acl-body { display: flex; gap: 12px; flex: 1; min-height: 0; overflow-y: auto; }
+.acl-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.acl-col-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.acl-row { display: flex; flex-direction: column; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .05); }
+.acl-name { font-size: 12.5px; font-weight: 600; word-break: break-word; overflow-wrap: anywhere; }
+.acl-sub { font-size: 11px; color: var(--muted); word-break: break-word; overflow-wrap: anywhere; }
+.acl-time { font-size: 11px; color: var(--muted); }
+.acl-empty { font-size: 12px; color: var(--muted); }
+.acl-err { flex: none; color: #f87171; font-size: 12.5px; line-height: 1.4; word-break: break-word; overflow-wrap: anywhere; }
+
+/* typed-chat widget: an engine picker, a scrolling message list, and a text bar — sent bubbles (tcw-bubble.user)
+   on the right, received ones (tcw-bubble.assistant) on the left, same split voice-chat uses for its own bubbles. */
+.w-typed-chat { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.w-typed-chat .w-head { flex: none; display: flex; align-items: center; gap: 8px; }
+.w-typed-chat .w-head .s-label { flex: 1; min-width: 0; }
+.tcw-hist { flex: none; min-height: 28px; padding: 0 11px; border-radius: 99px; border: 1px solid rgba(255, 255, 255, .18); background: rgba(255, 255, 255, .08); color: var(--text, #fff); font-size: 11.5px; }
+/* the chat page keeps its own History button (tcw-hist, in the normal flow) instead of the floating #apHistBtn, so a
+   right-aligned chat bubble can never scroll under it (shots/165_chat.png, 2026-12-25) */
+body.on-typed-chat-page #apHistBtn { display: none; }
+/* #offline (style.css above) is a fixed pill at this same top-right corner; tcw-hist (this page's own in-flow
+   History button, replacing #apHistBtn here) sat right under it while the PC is unreachable, so tapping "History"
+   tapped the offline pill instead (measured with Playwright: both occupied x694-753/y28-49, 2026-12-25). Push the
+   whole header row down to clear it — the title (.s-label) moves with it, staying aligned with the button. */
+body.offline.on-typed-chat-page .w-typed-chat .w-head { margin-top: 30px; }
+.tcw-engines { display: flex; gap: 8px; flex: none; }
+.tcw-engine-btn { flex: 1; min-height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .08); color: var(--text); font-size: 12.5px; font-weight: 600; }
+.tcw-engine-btn.on { background: rgba(76, 141, 255, .28); border-color: rgba(76, 141, 255, .55); }
+.tcw-msgs { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; flex: 1; min-height: 0; }
+.tcw-bubble { max-width: 85%; min-width: 0; border-radius: 12px; padding: 8px 10px; font-size: 13px; line-height: 1.4; word-break: break-word; overflow-wrap: anywhere; white-space: pre-wrap; }
+.tcw-bubble.user { align-self: flex-end; background: rgba(76, 141, 255, .22); border: 1px solid rgba(76, 141, 255, .4); }
+.tcw-bubble.assistant { align-self: flex-start; background: rgba(255, 255, 255, .07); border: 1px solid var(--line); }
+.tcw-bubble.bad { border-color: rgba(239, 68, 68, .55); }
+.tcw-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 2px; }
+.tcw-text { word-break: break-word; overflow-wrap: anywhere; }
+.tcw-bar { display: flex; align-items: center; gap: 8px; flex: none; }
+.tcw-input { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .06); color: var(--text); font-size: 13px; padding: 0 12px; }
+.tcw-send { flex: none; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .08); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.tcw-send:active { background: rgba(255, 255, 255, .18); }
+.tcw-input { resize: none; max-height: 120px; padding: 10px 12px; line-height: 1.35; font-family: inherit; }
+.tcw-bubble.pending .tcw-text { color: var(--muted); font-style: italic; }
+.tcw-copy, .tcw-retry { margin-top: 4px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .06); color: var(--text); font-size: 11px; padding: 3px 8px; }
+.tcw-retry { color: #f87171; border-color: rgba(239, 68, 68, .45); }
+/* Light markdown inside a reply (**bold**, `code`, lists) — renderAnswerText() draws the text straight into DOM nodes. */
+.tcw-md-line + .tcw-md-line, .tcw-md-line + .tcw-md-list, .tcw-md-list + .tcw-md-line { margin-top: 6px; }
+.tcw-text code { background: rgba(255, 255, 255, .12); border-radius: 4px; padding: 1px 4px; font-size: 12px; font-family: ui-monospace, monospace; }
+.tcw-md-list { margin: 0; padding-left: 18px; }
+.tcw-md-list li { margin: 2px 0; }
+
+/* Picking a working folder (typed-chat, Claude side only): a button showing the current path, plus an expanding picker panel. */
+.tcw-wsbar { display: flex; align-items: center; gap: 8px; flex: none; }
+.tcw-wspath { flex: 1; min-width: 0; min-height: 36px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .06); color: var(--text); text-align: left; display: flex; flex-direction: column; gap: 1px; }
+.tcw-wspath-label { font-size: 12.5px; font-weight: 600; }
+.tcw-wspath-full { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tcw-newchat { flex: none; min-height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .06); color: var(--text); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.tcw-unread-banner { flex: none; min-height: 32px; border: 1px solid rgba(250, 204, 21, .5); border-radius: 10px; background: rgba(250, 204, 21, .14); color: var(--text); font-size: 12px; font-weight: 600; padding: 4px 10px; text-align: left; }
+
+.tcw-picker { flex: none; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: 12px; padding: 8px; background: rgba(0, 0, 0, .18); max-height: 45%; }
+.tcw-picker-tabs { display: flex; gap: 6px; flex: none; }
+.tcw-picker-tab { flex: 1; min-height: 30px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .06); color: var(--text); font-size: 11.5px; font-weight: 600; }
+.tcw-picker-tab.on { background: rgba(76, 141, 255, .28); border-color: rgba(76, 141, 255, .55); }
+.tcw-picker-crumbs { display: flex; gap: 4px; flex-wrap: wrap; flex: none; }
+.tcw-crumb { min-height: 26px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .05); color: var(--muted); font-size: 11px; }
+.tcw-crumb.on { color: var(--text); font-weight: 600; }
+.tcw-picker-search { flex: none; min-height: 34px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .06); color: var(--text); font-size: 12.5px; padding: 0 10px; }
+.tcw-picker-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.tcw-picker-row { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .04); color: var(--text); font-size: 12.5px; text-align: left; }
+.tcw-picker-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tcw-picker-row-path { font-size: 10px; color: var(--muted); max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tcw-picker-empty { font-size: 12px; color: var(--muted); padding: 10px 4px; }
+.tcw-picker-here { flex: none; min-height: 34px; border: 1px solid rgba(76, 141, 255, .55); border-radius: 8px; background: rgba(76, 141, 255, .22); color: var(--text); font-size: 12.5px; font-weight: 600; }
+.tcw-pin { flex: none; min-width: 26px; min-height: 26px; border: none; background: transparent; color: var(--muted); font-size: 14px; }
+.tcw-pin.on { color: #facc15; }
+
+/* Attachments (typed-chat, Claude side only, 2026-12-25): a clip button on the input row + a menu that expands
+   on tap + a preview row before sending (name/size, remove button, upload status). */
+.tcw-attach-btn { flex: none; min-width: 44px; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .08); color: var(--text); font-size: 18px; }
+.tcw-attach-btn:active { background: rgba(255, 255, 255, .18); }
+.tcw-attach-menu { flex: none; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: 12px; padding: 8px; background: rgba(0, 0, 0, .18); }
+.tcw-attach-menu-btn { min-height: 40px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .06); color: var(--text); font-size: 13px; font-weight: 600; text-align: left; padding: 0 10px; }
+.tcw-attach-list { flex: none; display: flex; flex-direction: column; gap: 4px; }
+.tcw-attach-row { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .04); }
+.tcw-attach-row.bad { border-color: rgba(239, 68, 68, .5); }
+.tcw-attach-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.tcw-attach-meta { flex: none; font-size: 10.5px; color: var(--muted); }
+.tcw-attach-remove { flex: none; min-width: 26px; min-height: 26px; border: none; background: transparent; color: var(--muted); font-size: 16px; }
+.tcw-attach-disabled { flex: none; font-size: 11px; color: var(--muted); padding: 2px 2px; }

@@ -304,6 +304,21 @@ public class ComputerNotificationsTests
     }
 
     [Fact]
+    public async Task DisposeCalledTwice_DoesNotThrow()
+    {
+        var configPath = Path.Combine(Path.GetTempPath(), $"phonebox-test-{Guid.NewGuid():N}.json");
+        File.WriteAllText(configPath, "{}");
+        var config = new ConfigStore(configPath);
+        var push = new PushStore(new MockLogger<PushStore>(), Path.Combine(Path.GetTempPath(), $"phonebox-push-{Guid.NewGuid():N}.json"));
+        var cn = new ComputerNotifications(config, push, _logMock);
+        await cn.StartAsync(CancellationToken.None);
+        await cn.StopAsync(CancellationToken.None);
+
+        cn.Dispose();
+        cn.Dispose();
+    }
+
+    [Fact]
     public void ReplacesIdNonZero_GeneratesDedupKey()
     {
         var configText = "{\"computerNotifications\": {\"enabled\": true, \"apps\": [\"App\", \"TestApp\"]}}";

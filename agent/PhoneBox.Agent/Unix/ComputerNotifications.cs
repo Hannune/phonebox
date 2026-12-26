@@ -398,8 +398,11 @@ public sealed class ComputerNotifications : IHostedService, IDisposable
 
     public void Dispose()
     {
-        _stop?.Cancel();
-        _stop?.Dispose();
+        // StopAsync's Cancel() and this Dispose() can race (the host may dispose the singleton while StopAsync is
+        // still winding down): take _stop exactly once so a second caller sees null instead of a disposed source.
+        var stop = Interlocked.Exchange(ref _stop, null);
+        stop?.Cancel();
+        stop?.Dispose();
         _listener?.Dispose();
     }
 

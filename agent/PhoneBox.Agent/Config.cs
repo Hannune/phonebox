@@ -445,6 +445,15 @@ public sealed class DisplayConfig
     /// Turning it off removes only that second tap; the high-risk banner and the countdown stay (#1379).
     /// </summary>
     public bool ConfirmHighRiskSecondTap { get; set; } = true;
+    /// <summary>
+    /// Notify on the phone (sound and vibration, high-priority channel) when an AI coding agent permission prompt
+    /// or question reaches it, even while PhoneBox itself is closed. On by default: without this, a closed phone
+    /// shows no card and no alert at all, and the request silently falls back to the PC's own terminal prompt.
+    /// Tapping the notification opens the app, where the pending card shows (and asks for a second tap if it is
+    /// high risk) exactly as it would if the phone had been open already; the notification itself offers no
+    /// Allow/Deny action.
+    /// </summary>
+    public bool NotifyWhenClosed { get; set; } = true;
     /// <summary>Pattern for a finished session: default (two pulses), single or long.</summary>
     [JsonConverter(typeof(LenientStringJsonConverter))]
     public string FinishVibrationPattern { get; set; } = "default";
@@ -611,6 +620,10 @@ public sealed class LanConfig
     public string? Token { get; set; }
     /// <summary>Separate key for the webhook API from other machines (push/notify/goto/refresh only). May appear in URLs.</summary>
     public string? WebhookToken { get; set; }
+    /// <summary>A phone authenticated over USB or Wi-Fi at least once (set by <see cref="ConfigStore.MarkEverPaired"/>),
+    /// so an agent restart (which resets <see cref="ApprovalStore.PhoneLastSeen"/> to 0) is not read as "no phone has
+    /// ever paired" (2026-12-25, VPN/Wi-Fi drops while an approval is pending must not fall back to the computer).</summary>
+    public bool EverPaired { get; set; }
 }
 
 public sealed class UpdateConfig
@@ -713,8 +726,12 @@ public sealed class ClaudeConfig
     public string SkipWhenEnv { get; set; } = "";
     /// <summary>Show AI coding-agent permission prompts on the phone (needs an agent hook, see Settings › General).</summary>
     public bool PhoneApprovals { get; set; } = true;
-    /// <summary>How long the phone may take before the coding agent asks in its normal UI instead.</summary>
-    public int TimeoutSec { get; set; } = 90;
+    /// <summary>How long the phone may take before the coding agent asks in its normal UI instead; 0 = no limit
+    /// (2026-12-25, "just leave it open"): a missed phone notification can still be answered from the approval history long after it
+    /// was asked, and the computer's own window is never blocked for it — PostToolUse/Stop/UserPromptSubmit
+    /// (<see cref="ClaudeHook.Continued"/>) withdraw the phone's card the moment Claude Code goes on by any other
+    /// means, whatever answered it there.</summary>
+    public int TimeoutSec { get; set; } = 0;
     /// <summary>Let the phone open a Claude Code session's recent messages and steps, read from its chat file on this
     /// computer. They are your prompts and Claude's replies, so this stays off until you turn it on.</summary>
     public bool ShareConversation { get; set; }
@@ -1571,6 +1588,30 @@ public sealed partial class ConfigStore(string path)
         }
     }
 
+    /// <summary>Records that a phone authenticated at least once (<see cref="LanConfig.EverPaired"/>); a no-op once it
+    /// is already set, so most requests never touch the file. Bypasses <see cref="Save"/>'s validation (there is
+    /// nothing here to validate) the same way <see cref="Touch"/> bypasses it for a shortcut icon write.</summary>
+    public void MarkEverPaired()
+    {
+        if (Get().Lan.EverPaired) return;
+        lock (_lock)
+        {
+            if (_config.Lan.EverPaired) return;
+            try
+            {
+                var before = File.GetLastWriteTimeUtc(path);
+                _config.Lan.EverPaired = true;
+                var tmp = path + ".tmp";
+                AppPaths.WriteAllTextPrivate(tmp, JsonSerializer.Serialize(_config, WriteOpts));
+                File.Move(tmp, path, overwrite: true);
+                Advance(before);
+                _stamp = _seen = File.GetLastWriteTimeUtc(path);
+                PublishSnapshotLocked();
+            }
+            catch { }
+        }
+    }
+
     /// <summary>
     /// Makes sure a write moved <see cref="Version"/> on. It is the file's write time, which Windows keeps in coarse steps
     /// (often 1-16 ms): two writes in one step would leave the same version, and a caller holding the version from before
@@ -1724,7 +1765,8 @@ public sealed partial class ConfigStore(string path)
         c.Ping.Host = c.Ping.Host?.Trim() ?? "";
         if (c.Ping.Host.Length > 253 || c.Ping.Host.Any(ch => ch <= ' ' || ch > '~')) c.Ping.Host = PingMonitor.DefaultHost;
         c.Claude ??= new();
-        c.Claude.TimeoutSec = Math.Clamp(c.Claude.TimeoutSec, 10, 3600);
+        // 0 = no limit (2026-12-25); any other value is clamped like the other agents' timeouts
+        c.Claude.TimeoutSec = c.Claude.TimeoutSec == 0 ? 0 : Math.Clamp(c.Claude.TimeoutSec, 10, 3600);
         // only absolute folders (or ~/…), each once however it is spelled, and never ~/.claude itself: it is read already
         var defaultClaude = ClaudeCredentialDir.KeyOf(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"));
         c.Claude.ExtraCredentialDirs = (c.Claude.ExtraCredentialDirs ?? [])

@@ -32,6 +32,22 @@ public static class AppPaths
     /// <summary>Where install scripts put the agent; self-update only works for this copy.</summary>
     public static readonly string InstallDir = Path.Combine(LocalDir, "app");
 
+    /// <summary>
+    /// A store built with its default path used to always land next to <see cref="ConfigDir"/> even when started with
+    /// `--config` elsewhere (a container's own home, lost the moment that container is replaced, see #1733): copies a
+    /// file found only at that old default over to the real path once, so running agents are not disrupted, but never
+    /// deletes the old copy (a rollback to an older agent still has it) and never overwrites an existing new one.
+    /// </summary>
+    internal static void MigrateFromDefaultConfigDir(string newPath, string fileName) => MigrateFile(newPath, Path.Combine(ConfigDir, fileName));
+
+    /// <summary>The copy itself (no default-dir lookup), so a test can pass its own old/new temp paths.</summary>
+    internal static void MigrateFile(string newPath, string oldPath)
+    {
+        if (File.Exists(newPath) || !File.Exists(oldPath) || string.Equals(Path.GetFullPath(newPath), Path.GetFullPath(oldPath), StringComparison.Ordinal))
+            return;
+        try { File.Copy(oldPath, newPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
     internal static bool TryWriteIgnoredUsb(string outputPath, string? configPath = null)
     {
         try

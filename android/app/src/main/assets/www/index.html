@@ -61,6 +61,29 @@
   </div>
 </div>
 
+<!-- Past approval requests: a header button, visible on every page without opening the overview or settings,
+     so a missed phone notification can still be found ("where's the notifications page? I can't find it"). -->
+<button type="button" id="apHistBtn" data-i18n-aria="panel.history" aria-label="Past approval requests"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v5h5M3.05 13a9 9 0 1 0 2.13-5.36L3 8M12 7v5l4 2"/></svg><span data-i18n="panel.historyButtonLabel">History</span></button>
+<div id="apHist" hidden>
+  <div class="ah-head">
+    <button type="button" class="ah-back" id="apHistClose" data-i18n-aria="panel.historyBack" aria-label="Back"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+    <b data-i18n="panel.history">Past approval requests</b>
+  </div>
+  <div class="ah-list" id="apHistList"></div>
+  <div class="ah-empty" id="apHistEmpty" hidden></div>
+</div>
+<div class="ah-detail" id="apHistDetail" hidden>
+  <div class="ah-head">
+    <button type="button" class="ah-back" id="apHistDetailClose" data-i18n-aria="panel.historyBack" aria-label="Back"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+    <b id="apHistDetailTitle"></b>
+  </div>
+  <div class="ah-detail-body">
+    <div class="ah-detail-meta" id="apHistDetailMeta"></div>
+    <pre class="ah-detail-text" id="apHistDetailText"></pre>
+    <div class="ah-detail-note" id="apHistDetailNote"></div>
+  </div>
+</div>
+
 <!-- calm page switching: countdown before a rule (or the idle return) changes the page, and a chip while it waits -->
 <div id="navCard" role="status">
   <div class="nv-ring"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19"/><circle id="nvRing" cx="22" cy="22" r="19" pathLength="100"/></svg><b id="nvNum">3</b></div>
@@ -234,6 +257,8 @@
 <script src="locale-zz-high-risk-tap.js"></script>
 <script src="locale-zz-media-artwork.js"></script>
 <script src="locale-zz-media-source.js"></script>
+<script src="locale-zz-approval-notify.js"></script>
+<script src="locale-zz-approval-history.js"></script>
 <script src="i18n.js"></script>
 <script src="icons.js"></script>
 <script type="module" src="main.js"></script>

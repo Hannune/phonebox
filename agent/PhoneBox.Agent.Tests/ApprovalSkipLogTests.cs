@@ -41,13 +41,20 @@ public sealed class ApprovalSkipLogTests : IDisposable
     }
 
     [Fact]
-    public async Task APhoneThatWasNotSeenIsTheReasonGiven()
+    public async Task APhoneThatWasSeenBeforeIsTheReasonGivenButTheRequestStillWaits()
     {
+        // 2026-12-25: a phone that has paired before but is not polling right now still gets offered a card (so it
+        // can answer late if it reconnects within the countdown) — only a phone never seen at all skips at once.
         Interlocked.Exchange(ref ApprovalStore.PhoneLastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 60_000);
-        Assert.Null(await Ask("""{"claude":{"phoneApprovals":true}}"""));
-        var line = Assert.Single(_log.Lines);
-        Assert.Contains("Claude Code permission prompt left to the computer", line);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var a = new Approval("t1", "Claude Code", "s", "/work/p", "/work/p", "Bash", "echo test", null, now, now + 60_000);
+        using var abort = new CancellationTokenSource();
+        var pending = _store.AskAsync(a, abort.Token);
+        Assert.Single(_store.Snapshot());
+        var line = Assert.Single(_log.Lines, l => l.Contains("Claude Code permission prompt left to the computer"));
         Assert.Matches(@"last seen (59|60|61) s ago", line);
+        abort.Cancel(); // ends the wait now instead of holding this test open for the full countdown
+        Assert.Null(await pending);
     }
 
     [Fact]

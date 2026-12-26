@@ -21,9 +21,12 @@ PhoneBox already solves the first part well: it puts Claude Code's permission pr
 | Feature | Status | What it does |
 |---|---|---|
 | Approve / deny | Done (upstream PhoneBox) | Answer Claude Code permission prompts from the phone |
+| No timeout on approval prompts | Done | A permission prompt waits for a phone answer indefinitely instead of giving up after a fixed delay and handing the prompt back to whatever terminal happened to still be open. The hook side still has its own 7-day cap |
+| Approval history | Done | A screen listing past approval requests (allowed, denied, and still pending), so a request you missed while the phone was asleep isn't just gone |
+| Approval notification when the app is closed | Done | A new approval prompt still reaches the phone as a system notification when the PhoneBox app itself isn't open |
 | Phone file fetch | Done (debug test build) | Claude Code lists and fetches files from folders you pick on the phone, during a conversation, through three MCP tools: `phone_list_files`, `phone_get_file`, `phone_recent_files`. A file outside the folders you picked still needs a tap to allow on the phone, even with Android's all-files permission turned on |
 | Notifications | Planned | Send mail alerts and job events from my server to the phone |
-| Voice conversation | Done (text path, debug test build) | A typed request goes through the PhoneBox agent and voice-relay to a real Claude Code CLI, which edits files and replies; a follow-up resumes the same session. Microphone and speaker weren't tested for this build |
+| Voice conversation | Done (text path, debug test build) | A typed request goes through the PhoneBox agent and voice-relay to Claude Code; a follow-up resumes the same session. Picking which chat folder a request should run in, and attaching a photo or file to a chat message, have been confirmed end to end with a stand-in for the Claude CLI, not the real one yet. Microphone and speaker weren't tested for this build |
 
 <p align="center"><img src="docs/hannune/overview.svg" width="860" alt="Phone and local server connected over a private network: approve or deny, notifications, phone file fetch, voice conversation"></p>
 

@@ -38,17 +38,19 @@ public sealed class ApprovalAnsweredOnComputerTests : IDisposable
 
     private static JsonElement Event(string json) => JsonDocument.Parse(json).RootElement.Clone();
 
-    [Fact]
-    public async Task PostToolUseWithdrawsOnlyTheCardOfThatRequest()
+    [Theory]
+    [InlineData("PostToolUse")]
+    [InlineData("PostToolUseFailure")]
+    public async Task PostToolUseWithdrawsOnlyTheCardOfThatRequest(string ev)
     {
         using var abort = new CancellationTokenSource();
         var answered = Ask("a", "s1", "Run a command", "rm notes.txt", abort.Token);
         var other = Ask("b", "s1", "Run a command", "git push", abort.Token);
         Assert.Equal(2, _store.Snapshot().Count);
 
-        var n = ClaudeHook.Continued(Event("""
-            {"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Bash","tool_input":{"command":"rm notes.txt"}}
-            """), _store);
+        var n = ClaudeHook.Continued(Event(
+            "{\"hook_event_name\":\"" + ev + "\",\"session_id\":\"s1\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm notes.txt\"}}"
+            ), _store);
 
         Assert.Equal(1, n);
         Assert.Null(await answered.WaitAsync(TimeSpan.FromSeconds(5))); // no decision: Claude Code already has its answer
@@ -60,6 +62,7 @@ public sealed class ApprovalAnsweredOnComputerTests : IDisposable
     [Theory]
     [InlineData("Stop")]
     [InlineData("UserPromptSubmit")]
+    [InlineData("Interrupt")]
     public async Task TheTurnMovingOnWithdrawsEveryCardOfTheSessionOnly(string ev)
     {
         using var abort = new CancellationTokenSource();

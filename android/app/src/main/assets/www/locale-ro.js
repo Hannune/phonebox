@@ -136,6 +136,7 @@ window.PhoneBoxLocaleData = Object.assign(window.PhoneBoxLocaleData || {}, {
       "panel.answerInTerminal": "Răspunde în terminalul de pe PC",
       "panel.askedInTerminalIn": "altfel se întreabă în terminal în {time}",
       "panel.askingInTerminal": "se întreabă în terminal…",
+      "panel.waitingSince": "se așteaptă un răspuns · primit la {time}",
       "panel.questionWaiting": "Întrebarea așteaptă în terminal",
       "panel.allowedTool": "Permis: {tool}",
       "panel.deniedTool": "Refuzat: {tool}",

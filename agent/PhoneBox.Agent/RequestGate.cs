@@ -172,6 +172,10 @@ internal sealed class RequestGate(int localPort, string[] sameOrigins, UsbLink u
             }
             else if (ctx.Connection.LocalPort == usb.Port)
                 usb.RememberDevice(ctx.Request.Headers.Authorization, deviceId!);
+            // an authenticated request on the phone's own port (USB key or Wi-Fi token) proves a phone paired at some
+            // point, persisted so an agent restart does not forget it and skip every approval straight to the computer
+            // (see ApprovalStore.AskAsync's "never paired" branch, which only reads this the once per request anyway)
+            config.MarkEverPaired();
         }
         // any request from the app shows the phone is there, not only a state poll: an app on the live stream polls
         // nothing, and a stream that is not yet (or no longer) open must not hide the phone from a permission prompt (#497)

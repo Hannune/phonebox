@@ -3,8 +3,10 @@ using System.Text.Json;
 
 namespace PhoneBox.Agent;
 
-/// <summary>One earlier turn of the phone's conversation, as the phone remembers it: who said it and the text.</summary>
-public sealed record VoiceChatTurn(string Role, string Text);
+/// <summary>One earlier turn of the phone's conversation, as the phone remembers it: who said it and the text.
+/// TaskId is set only for an assistant turn that answered a relay task (see VoiceChatRelay.cs), and only if the
+/// phone's own history entry carried one — older phone app versions never send it.</summary>
+public sealed record VoiceChatTurn(string Role, string Text, string? TaskId = null);
 
 /// <summary>What the voice chat relay answers with. Error is a human-readable English sentence with no address or
 /// secret in it; the caller maps Status to the HTTP status. <paramref name="Outcome"/> is one of "ok", "rejected"

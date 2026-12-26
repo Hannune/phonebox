@@ -31,6 +31,10 @@ internal static class BridgeApi
             PostClipboardAsync(ctx, ctx.RequestServices.GetService<ClipboardBridge>(), cfg, () => Authorized(gate, ctx)));
         app.MapPost("/api/bridge/notification", (HttpContext ctx, ConfigStore _) =>
             PostNotificationAsync(ctx, ctx.RequestServices.GetService<NotificationBridge>(), () => Authorized(gate, ctx)));
+        // The ticket the phone's talk.js/TalkSession gets before it can shake hands with turn-end-listen-v2's /ws.
+        // Only handed out over this already-paired bridge route (RequestGate.PhoneAllowed checks first).
+        app.MapGet("/api/bridge/turn-end-ticket", (HttpContext ctx) =>
+            GetTurnEndTicket(() => Authorized(gate, ctx)));
         // the Settings page's test button; not on the Wi-Fi allow-list (Lan.cs), so only this computer can ask for it
         app.MapPost("/api/bridge/notification/test", (HttpContext ctx) =>
             PostTestNotification(ctx.RequestServices.GetService<NotificationBridge>(), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
@@ -174,6 +178,16 @@ internal static class BridgeApi
         if (!bridge.Enabled) return Results.Json(new { error = "Show phone notifications is off: turn it on and save first" }, statusCode: 403);
         return PostNotification(bridge, new PhoneNotification("test-" + now, "PhoneBox", "net.oxog.phonebox", "PhoneBox test",
             "If you can read this, the phone bridge works on this computer.", "message", now), "test");
+    }
+
+    /// <summary>GET /api/bridge/turn-end-ticket: a fresh 30-second ticket, or 501 when the secret file is not set up.</summary>
+    public static IResult GetTurnEndTicket(Func<bool> authorized)
+    {
+        if (!authorized()) return Results.Json(new { error = "not allowed here" }, statusCode: 403);
+        var ticket = TurnEndTicket.Issue(DateTimeOffset.UtcNow);
+        return ticket is null
+            ? Results.Json(new { error = "not configured" }, statusCode: 501)
+            : Results.Json(new { ticket });
     }
 
     public static IResult BodyError(string error) =>

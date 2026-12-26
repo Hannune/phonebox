@@ -37,7 +37,7 @@ object VoiceEngines {
     private val TTS_ENTRIES_STATIC = listOf(
         Entry("android_builtin", "Phone's built-in text-to-speech", "android_tts", needsDownload = false),
         Entry("melotts_korean", "MeloTTS-Korean", "melotts", needsDownload = false,
-            available = false, unavailableReason = "No official ONNX conversion to run on the phone"),
+            available = false, unavailableReason = "No official ONNX conversion to run on a phone"),
     )
 
     /** The [VoiceModelStore] ids behind one widget-facing engine id, for download/delete/cancel bridge calls. */
@@ -57,7 +57,7 @@ object VoiceEngines {
         val supertonic2 = Entry(
             "supertonic2", "Supertonic 2", "supertonic2_onnx", needsDownload = true, modelIds = SUPERTONIC2_MODEL_IDS,
             available = Build.VERSION.SDK_INT >= 24,
-            unavailableReason = if (Build.VERSION.SDK_INT < 24) "Needs Android 7.0 or later" else "",
+            unavailableReason = if (Build.VERSION.SDK_INT < 24) "Needs Android 7.0 or newer" else "",
         )
         return listOf(TTS_ENTRIES_STATIC[0], supertonic2, TTS_ENTRIES_STATIC[1])
     }

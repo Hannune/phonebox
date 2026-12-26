@@ -147,6 +147,7 @@ window.PhoneBoxLocaleData = Object.assign(window.PhoneBoxLocaleData || {}, {
       "panel.answerInTerminal": "Odpovězte na něj v terminálu na vašem PC",
       "panel.askedInTerminalIn": "jinak požádán v terminálu v {time}",
       "panel.askingInTerminal": "Ptám se v terminálu…",
+      "panel.waitingSince": "čeká na odpověď · přijato v {time}",
       "panel.questionWaiting": "Otázka čeká v terminálu",
       "panel.allowedTool": "Povoleno: {tool}",
       "panel.deniedTool": "Denied: {tool}",

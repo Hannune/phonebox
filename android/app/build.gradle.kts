@@ -18,8 +18,8 @@ android {
         applicationId = "net.oxog.phonebox.deskpanel"
         minSdk = 21 // Android 5.0; see CONTRIBUTING.md before changing it
         targetSdk = 35
-        versionCode = 91
-        versionName = "0.13.5"
+        versionCode = 118
+        versionName = "0.13.30"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += setOf("arm64-v8a", "armeabi-v7a")
@@ -69,6 +69,16 @@ android {
     testOptions {
         // Robolectric needs the app's resources for the renderer-recovery test (#1335)
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Robolectric's SDK-jar fetcher (MavenDependencyResolver) ignores Gradle's own
+            // dependency cache and resolves its local Maven repo dir from the "maven.repo.local"
+            // system property, defaulting to ~/.m2/repository if unset. Pin it under
+            // GRADLE_USER_HOME so the downloaded jar survives test runs even when the container's
+            // HOME differs from the host user running Gradle (setting "robolectric.dependency.dir"
+            // instead switches Robolectric to its *offline* LocalDependencyResolver, which expects
+            // the jar to already be there and fails loudly if it isn't).
+            it.systemProperty("maven.repo.local", "${project.gradle.gradleUserHomeDir}/robolectric-m2")
+        }
     }
 
     compileOptions {
@@ -82,6 +92,8 @@ android {
 
 dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
+    // FileProvider for the chat attach button's "Take photo" (a private cache file handed to the system camera app)
+    implementation("androidx.core:core:1.13.1")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
@@ -90,4 +102,7 @@ dependencies {
     testImplementation("org.json:json:20240303")
     // Runs MainActivity on the JVM for the WebView renderer-loss regression test (#1335)
     testImplementation("org.robolectric:robolectric:4.14.1")
+    // ha-voice widget's STT speed test screen streams mic PCM to the test server over a plain WebSocket, which the
+    // Android framework has no client for.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

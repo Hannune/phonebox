@@ -59,6 +59,18 @@ object VoiceTtsFactoryError {
     @Volatile var lastReason: String? = null
 }
 
+/** Wires [callback] onto whichever concrete engine [engine] is, if any. VoiceTtsEngine itself carries no
+ *  callback slot (most callers of [createTtsEngine] don't need one), so each concrete type is handled here
+ *  once for every caller that does (MainActivity's own `voiceSpeak` bridge method, [TalkSession]'s hands-free
+ *  conversation loop) instead of each writing its own `when`. */
+fun wireTtsCallback(engine: VoiceTtsEngine?, callback: VoiceTtsCallback) {
+    when (engine) {
+        is AndroidTtsEngine -> engine.callback = callback
+        is SupertonicTts -> engine.callback = callback
+        null -> {}
+    }
+}
+
 /** Builds the engine for [id], or null (with [VoiceTtsFactoryError.lastReason] set) if [id] is unknown or unusable. */
 fun createTtsEngine(context: Context, id: String): VoiceTtsEngine? {
     VoiceTtsFactoryError.lastReason = null
@@ -84,6 +96,10 @@ class AndroidTtsEngine(private val context: Context) : VoiceTtsEngine {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var tts: TextToSpeech? = null
     @Volatile private var speakStartNanos = 0L
+    private val focusHeld = AtomicBoolean(false)
+
+    private fun takeFocus() { if (focusHeld.compareAndSet(false, true)) AudioFocusGate.acquire(context, AudioFocusGate.Kind.TRANSIENT) }
+    private fun dropFocus() { if (focusHeld.compareAndSet(true, false)) AudioFocusGate.release(context) }
 
     override fun prepare(): Boolean {
         val latch = CountDownLatch(1)
@@ -111,9 +127,11 @@ class AndroidTtsEngine(private val context: Context) : VoiceTtsEngine {
                 callback(utteranceId.orEmpty(), "start", "", id, ms)
             }
             override fun onDone(utteranceId: String?) {
+                dropFocus()
                 callback(utteranceId.orEmpty(), "done", "", id, 0L)
             }
             override fun onError(utteranceId: String?) {
+                dropFocus()
                 callback(utteranceId.orEmpty(), "error", "Text-to-speech error", id, 0L)
             }
         })
@@ -132,14 +150,16 @@ class AndroidTtsEngine(private val context: Context) : VoiceTtsEngine {
                 return@post
             }
             speakStartNanos = System.nanoTime()
+            takeFocus()
             if (engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId) != TextToSpeech.SUCCESS) {
+                dropFocus()
                 callback(utteranceId, "error", "Could not start text-to-speech", id, 0L)
             }
         }
     }
 
     override fun stop() {
-        main.post { tts?.stop() }
+        main.post { tts?.stop(); dropFocus() }
     }
 
     override fun release() {
@@ -147,6 +167,7 @@ class AndroidTtsEngine(private val context: Context) : VoiceTtsEngine {
             tts?.stop()
             tts?.shutdown()
             tts = null
+            dropFocus()
         }
     }
 

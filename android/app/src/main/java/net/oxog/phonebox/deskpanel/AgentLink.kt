@@ -175,6 +175,10 @@ class AgentLink(private val context: Context) {
     fun connectionInfo(): ConnectionInfo? =
         activePc()?.let { ConnectionInfo(it.id, it.name, it.hosts, manualHosts(it.id), prefs.getString(foundKey(it.id), null)) }
 
+    /** The paired PC's address, for a service on it reached by its own fixed port (e.g. turn-end-listen-v2 for
+     *  [TalkSession]) rather than through this agent's own [Pc.port]. Null when nothing is paired yet. */
+    fun pairedHost(): String? = activePc()?.let { addresses(it).firstOrNull() }
+
     /**
      * Whether computer [id] is still paired. Read from the stored list, not this instance's copy: each AgentLink (panel,
      * clipboard service, notifications) loads the list once, and another one may have forgotten the computer since.

@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Overridden by the sttspeed build flavor (app/build.gradle.kts resValue) so the test build is
+         distinguishable on the home screen from the real app. -->
+    <string name="app_name" translatable="false">PhoneBox</string>
     <!-- The few strings the native Android shell shows outside the WebView panel. -->
     <string name="pair_title">Pair with a computer?</string>
     <string name="pair_message">\"%1$s\" at %2$s (port %3$d).\n\nCheck that the computer\'s pairing window shows the code %4$s.\n\nContinue only if you started pairing on that computer.</string>
@@ -34,6 +37,22 @@
     <string name="bridge_send_too_large">Too long to send (the limit is 64 KiB)</string>
     <string name="bridge_notifications_switch">Show notifications on the Mac</string>
     <string name="bridge_notifications_help">Calls, messages and app notifications appear on the Mac with their text. Choose individual apps or turn on All apps. Turn on phone notifications in the Mac’s Phone bridge settings too.</string>
+    <!-- AI coding agent permission prompts, still reaching the phone while PhoneBox is closed (Settings › General). -->
+    <string name="approval_notify_watch_channel">AI agent permission prompts</string>
+    <string name="approval_notify_watch_title">PhoneBox connected · We\'ll let you know about new approval requests</string>
+    <string name="approval_notify_channel">AI agent permission prompt</string>
+    <!-- %1$s is the agent's name (Claude Code, Cursor…). -->
+    <string name="approval_notify_title">%1$s needs your permission</string>
+    <!-- Same tool names as panel.historyTool.* in locale-zz-approval-history.js (JS translates the in-app
+         card/history; this is the same set for the native Android notification, which has no JS runtime). -->
+    <string name="approval_tool_bash">Run a command</string>
+    <string name="approval_tool_edit">Edit a file</string>
+    <string name="approval_tool_write">Write a file</string>
+    <string name="approval_tool_notebookEdit">Edit a notebook</string>
+    <string name="approval_tool_webFetch">Fetch a web page</string>
+    <string name="approval_tool_webSearch">Search the web</string>
+    <string name="approval_tool_read">Read a file</string>
+    <string name="approval_tool_askUserQuestion">Claude has a question</string>
     <string name="bridge_media_switch">Show the phone’s music in Now playing</string>
     <string name="bridge_media_help">The song playing on this phone appears in the Now playing widget when the computer plays nothing, and the widget’s buttons control it. It never leaves the phone. Needs notification access.</string>
     <string name="bridge_access_missing">Notification access is not allowed yet. PhoneBox needs it to see your notifications.</string>

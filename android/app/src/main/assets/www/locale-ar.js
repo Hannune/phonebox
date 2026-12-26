@@ -147,6 +147,7 @@ window.PhoneBoxLocaleData = Object.assign(window.PhoneBoxLocaleData || {}, {
       "panel.answerInTerminal": "أجب عليه في الطرفية على جهازك",
       "panel.askedInTerminalIn": "إذا لم يكن قد طلب في المحطة الطرفية في {time}",
       "panel.askingInTerminal": "سألت في المحطة",
+      "panel.waitingSince": "بانتظار الرد · تم الاستلام في {time}",
       "panel.questionWaiting": "السؤال ينتظر في المحطة",
       "panel.allowedTool": "المسموح به: {tool} .",
       "panel.deniedTool": "رفضت: {tool}",

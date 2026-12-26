@@ -30,6 +30,7 @@ class Dictation(private val activity: Activity, private val js: (String) -> Unit
     private var recognizer: SpeechRecognizer? = null
     private var session = 0
     private var waitingFor: Request? = null
+    private var focusHeld = false
     private val timeLimit = Runnable { recognizer?.stopListening() }
 
     private data class Request(val id: Int, val lang: String, val offline: Boolean)
@@ -94,6 +95,7 @@ class Dictation(private val activity: Activity, private val js: (String) -> Unit
         recognizer = r
         session = request.id
         val id = request.id
+        if (!focusHeld) { AudioFocusGate.acquire(activity, AudioFocusGate.Kind.EXCLUSIVE); focusHeld = true }
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) = send("ready", "", id)
             override fun onBeginningOfSpeech() {}
@@ -120,6 +122,7 @@ class Dictation(private val activity: Activity, private val js: (String) -> Unit
         recognizer?.let { it.cancel(); it.destroy() }
         recognizer = null
         session = 0
+        if (focusHeld) { AudioFocusGate.release(activity); focusHeld = false }
     }
 
     private fun first(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""

@@ -108,6 +108,27 @@ builder.Services.AddSingleton(_ => new WallpaperStore(configDir));
 builder.Services.AddSingleton(_ => new FontStore(configDir));
 builder.Services.AddSingleton(_ => new PagePictures(Path.Combine(configDir, "page-pictures")));
 builder.Services.AddSingleton<PairingCodes>();
+// PushStore, TaskButtons, ApprovalHistoryStore default to a path next to AppPaths.ConfigDir, which with a --config
+// elsewhere (a container's own home, not /config) is lost on every replace; give each its real path explicitly, and
+// carry over a file an older agent only ever wrote to that default (#1733).
+builder.Services.AddSingleton(sp =>
+{
+    var path = Path.Combine(configDir, "data.json");
+    AppPaths.MigrateFromDefaultConfigDir(path, "data.json");
+    return new PushStore(sp.GetRequiredService<ILogger<PushStore>>(), path);
+});
+builder.Services.AddSingleton(sp =>
+{
+    var path = Path.Combine(configDir, "task-buttons.json");
+    AppPaths.MigrateFromDefaultConfigDir(path, "task-buttons.json");
+    return new TaskButtons(sp.GetRequiredService<ILogger<TaskButtons>>(), path);
+});
+builder.Services.AddSingleton(sp =>
+{
+    var path = Path.Combine(configDir, "approval-history.json");
+    AppPaths.MigrateFromDefaultConfigDir(path, "approval-history.json");
+    return new ApprovalHistoryStore(sp.GetRequiredService<ILogger<ApprovalHistoryStore>>(), path);
+});
 // The iOS app's cable link: usbmuxd reaches the app's loopback relay, and each authenticated pipe carries the
 // panel's TLS to the Wi-Fi listener above (see IosUsbBridge). It starts on its own and is quiet without an iPhone.
 builder.Services.AddSingleton(sp => new IosUsbBridge(
@@ -120,7 +141,6 @@ builder.Services.AddSingleton<PlexControl>();
 builder.Services.AddSingleton<JellyfinMonitor>();
 builder.Services.AddSingleton<ControlDeck>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ControlDeck>());
-builder.Services.AddSingleton<PushStore>();
 builder.Services.AddSingleton<StockService>();
 // Phone bridge (macOS only): clipboard sharing with the paired phone. Every switch is off until Settings turns it on.
 builder.Services.AddSingleton<BridgeStream>();
@@ -161,7 +181,8 @@ builder.Services.AddSingleton<CopilotApprovals>();
 builder.Services.AddSingleton<HomeAssistant>();
 builder.Services.AddSingleton<VoiceChat>();
 builder.Services.AddSingleton<VoiceChatRelay>();
-builder.Services.AddSingleton<VoiceChatSayStore>();
+builder.Services.AddSingleton(sp => new VoiceChatSayStore(sp.GetRequiredService<ILogger<VoiceChatSayStore>>(), configDir: configDir));
+builder.Services.AddSingleton(sp => new ChatSayStore(sp.GetRequiredService<ILogger<ChatSayStore>>(), configDir: configDir));
 builder.Services.AddSingleton<AppConsole>();
 builder.Services.AddSingleton<Dictation>();
 builder.Services.AddSingleton<SpectrumAnalyzer>();
@@ -1130,7 +1151,11 @@ app.MapPost("/api/voicechat/phonelog", async (HttpRequest req, CancellationToken
 // does with the text — which workspace it picks, what it asks a coding agent — is outside this agent entirely.
 app.MapPost("/api/voicechat/relay", async (VoiceChatRequestBody? body, VoiceChatRelay relay, CancellationToken ct) =>
 {
-    var result = await relay.RelayAsync(body?.Text, body?.SttEngine, body?.TtsEngine, ct);
+    var history = body?.History?
+        .Where(t => t.Role is "user" or "assistant" && t.Text is not null)
+        .Select(t => new VoiceChatTurn(t.Role!, t.Text!, t.TaskId))
+        .ToList();
+    var result = await relay.RelayAsync(body?.Text, body?.SttEngine, body?.TtsEngine, history, ct);
     VoiceChatLog.AppendServerLine(new
     {
         at = VoiceChatLog.NowKst().ToString("O"),
@@ -1194,6 +1219,162 @@ app.MapGet("/api/voicechat/say/recent", (long? since, VoiceChatSayStore sayStore
     {
         items = items.Select(i => new { sayRecentSeq = i.Seq, taskId = i.TaskId, kind = i.Kind, say = i.Say, raw = i.Raw, ts = i.Ts }),
     });
+});
+
+// Task buttons (Settings-defined shortcuts the phone can tap to ask the outside relay to run a prompt in a
+// workspace, see TaskButtons.cs). List is read-only; add/update/delete edit task-buttons.json.
+app.MapGet("/api/tasks", (TaskButtons buttons) =>
+    Results.Ok(new { ok = true, items = buttons.List().Select(TaskItemJson) }));
+// The phone's WebView cannot carry a POST body across the panel's native proxy (MainActivity.shouldInterceptRequest
+// only sees a WebResourceRequest, which Android gives no body access to — see AgentLink.request()'s 3-arg overload,
+// always called with body=null); every other panel POST in this app already takes its arguments from the query
+// string for that reason, so these do too instead of ReadFromJsonAsync.
+app.MapPost("/api/tasks", (string? name, string? prompt, string? workspace, TaskButtons buttons) =>
+{
+    var item = buttons.Add(name ?? "", prompt ?? "", workspace ?? "");
+    return Results.Ok(new { ok = true, item = TaskItemJson(item) });
+});
+app.MapPost("/api/tasks/update", (string? id, string? name, string? prompt, string? workspace, TaskButtons buttons) =>
+{
+    var updated = string.IsNullOrEmpty(id) ? null : buttons.Update(id, name ?? "", prompt ?? "", workspace ?? "");
+    return updated is null
+        ? Results.NotFound(new { ok = false, error = "not_found" })
+        : Results.Ok(new { ok = true, item = TaskItemJson(updated) });
+});
+app.MapPost("/api/tasks/delete", (string? id, TaskButtons buttons) =>
+{
+    var error = string.IsNullOrEmpty(id) ? "not_found" : buttons.Delete(id);
+    return error switch
+    {
+        null => Results.Ok(new { ok = true }),
+        "running" => Results.Ok(new { ok = false, error }),
+        _ => Results.NotFound(new { ok = false, error }),
+    };
+});
+// Runs a task button: locks it first (so a second tap, from either phone or after a restart, gets "running"
+// instead of a second run), then asks the outside relay (VoiceChatConfig.RelayUrl, same setting VoiceChatRelay.cs
+// uses) to actually run the prompt. A relay call that fails unlocks the button right away.
+app.MapPost("/api/tasks/run", async (string? id, TaskButtons buttons, ConfigStore cfg, CancellationToken ct) =>
+{
+    if (string.IsNullOrEmpty(id)) return Results.BadRequest(new { ok = false, error = "id is required" });
+
+    var lockError = buttons.TryLock(id, out var locked);
+    if (lockError is not null)
+        return lockError == "not_found" ? Results.NotFound(new { ok = false, error = lockError }) : Results.Ok(new { ok = false, error = lockError });
+
+    if (!TaskChatRelay.TryBaseUri(cfg, out var baseUri))
+    {
+        buttons.Unlock(id);
+        return Results.Ok(new { ok = false, error = "relay_disabled" });
+    }
+    var (_, doc, relayError) = await TaskChatRelay.PostAsync(baseUri, "relay/task",
+        new { text = locked!.Prompt, workspace = locked.Workspace, taskKey = "task:" + id },
+        cfg.Get().VoiceChat.RelayTimeoutSeconds, ct);
+    using (doc)
+    {
+        if (relayError is not null || doc is null
+            || !doc.RootElement.TryGetProperty("ack", out var ackEl) || ackEl.ValueKind != JsonValueKind.String)
+        {
+            buttons.Unlock(id);
+            return Results.Ok(new { ok = false, error = relayError ?? "relay_bad_answer" });
+        }
+        var taskId = doc.RootElement.TryGetProperty("taskId", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+        return Results.Ok(new { ok = true, ack = ackEl.GetString(), taskId });
+    }
+});
+
+// Plain chat (no task button): the outside relay picks the engine's reply, this only carries the text (and, for
+// Claude, the chosen workspace and a client-generated requestId so the same message is not run twice) there and
+// the ack back, same as /api/tasks/run above but for /relay/chat. No workspace/requestId (an older app): the
+// relay body is unchanged, so an older voice-desk still sees the same shape.
+app.MapPost("/api/chat", async (string? text, string? engine, string? workspace, string? requestId, bool? newSession, string? attachmentIds, ConfigStore cfg, CancellationToken ct) =>
+{
+    if (engine is not ("gemma" or "claude"))
+        return Results.BadRequest(new { ok = false, error = "engine must be \"gemma\" or \"claude\"" });
+
+    if (!TaskChatRelay.TryBaseUri(cfg, out var baseUri))
+        return Results.Json(new { ok = false, error = "relay_disabled" }, statusCode: 403);
+    // attachmentIds: a comma-separated list of ids this agent itself handed back from
+    // /api/phone/files/up/chat (never a path — see ChatAttachmentsApi.cs/chat_attachment_store.py).
+    var attachmentIdList = ChatAttachmentsApi.ParseAttachmentIds(attachmentIds);
+    object relayBody = new
+    {
+        text = text ?? "",
+        engine,
+        workspace = string.IsNullOrEmpty(workspace) ? null : workspace,
+        requestId = string.IsNullOrEmpty(requestId) ? null : requestId,
+        newSession = newSession ?? false,
+        attachmentIds = attachmentIdList,
+    };
+    var (_, doc, relayError) = await TaskChatRelay.PostAsync(baseUri, "relay/chat",
+        relayBody,
+        cfg.Get().VoiceChat.RelayTimeoutSeconds, ct);
+    using (doc)
+    {
+        if (relayError is not null || doc is null
+            || !doc.RootElement.TryGetProperty("ack", out var ackEl) || ackEl.ValueKind != JsonValueKind.String)
+            return Results.Json(new { ok = false, error = relayError ?? "relay_bad_answer" }, statusCode: 502);
+        return Results.Ok(new { ok = true, ack = ackEl.GetString() });
+    }
+});
+
+// The outside relay's own answer coming back for a task button or a plain chat message — loopback only, same
+// reasoning as /api/voicechat/say above. A taskKey unlocks that task button whether or not the run succeeded.
+app.MapPost("/api/chat/say", async (HttpContext ctx, PushStore push, ChatSayStore sayStore, TaskButtons buttons, CancellationToken ct) =>
+{
+    if (ctx.Connection.RemoteIpAddress is not { } remote || !System.Net.IPAddress.IsLoopback(remote))
+        return Results.StatusCode(403);
+    ChatSayBody? body;
+    try { body = await ctx.Request.ReadFromJsonAsync<ChatSayBody>(new JsonSerializerOptions(JsonSerializerDefaults.Web), ct); }
+    catch (JsonException) { return Results.BadRequest(new { error = "bad json" }); }
+    var say = (body?.Text ?? "").Trim();
+    if (say.Length == 0) return Results.BadRequest(new { error = "text is required" });
+    var kind = body?.Kind ?? "";
+    var taskKey = body?.TaskKey;
+    var ok = body?.Ok ?? false;
+
+    var workspace = body?.Workspace;
+    var item = sayStore.Add(taskKey, kind, say, ok, workspace);
+    var payload = JsonSerializer.SerializeToElement(new { say, kind, taskKey, ok, workspace, sayRecentSeq = item.Seq });
+    var e = push.Emit("chat.say", payload);
+    if (taskKey is not null) buttons.UnlockByTaskKey(taskKey);
+    return Results.Ok(new { ok = true, seq = e.Seq });
+});
+
+// Backfill for /api/chat/say, same shape and reasoning as /api/voicechat/say/recent above but for the chat/task-button path.
+app.MapGet("/api/chat/say/recent", (long? since, ChatSayStore sayStore) =>
+{
+    var items = sayStore.RecentSince(since ?? 0);
+    return Results.Ok(new
+    {
+        items = items.Select(i => new { sayRecentSeq = i.Seq, taskKey = i.TaskKey, kind = i.Kind, say = i.Say, ok = i.Ok, workspace = i.Workspace }),
+    });
+});
+
+// The outside relay's activity feed, forwarded as-is (its exact JSON shape is the relay's to define).
+app.MapGet("/api/activity", async (ConfigStore cfg, CancellationToken ct) =>
+{
+    if (!TaskChatRelay.TryBaseUri(cfg, out var baseUri))
+        return Results.Json(new { ok = false, error = "relay_disabled" }, statusCode: 403);
+    var (status, raw, relayError) = await TaskChatRelay.GetRawAsync(baseUri, "activity", cfg.Get().VoiceChat.RelayTimeoutSeconds, ct);
+    return relayError is not null || raw is null
+        ? Results.Json(new { ok = false, error = relayError ?? "relay_bad_answer" }, statusCode: 502)
+        : Results.Text(raw, "application/json", statusCode: status);
+});
+
+// Folder picker for typed-chat's Claude workspace: the phone only ever sees folder names, never file names or
+// contents, and only reaches them through this paired-and-authed agent endpoint (never voice-desk directly).
+// No path: the three allowed roots. A path: that folder's own subfolders (voice-desk rejects/empties anything
+// outside the roots or named secrets/.git/node_modules/a dotfolder/__pycache__, see app/workspaces.py).
+app.MapGet("/api/chat/workspaces", async (string? path, ConfigStore cfg, CancellationToken ct) =>
+{
+    if (!TaskChatRelay.TryBaseUri(cfg, out var baseUri))
+        return Results.Json(new { ok = false, error = "relay_disabled" }, statusCode: 403);
+    var query = string.IsNullOrEmpty(path) ? "" : "?path=" + Uri.EscapeDataString(path);
+    var (status, raw, relayError) = await TaskChatRelay.GetRawAsync(baseUri, "workspaces/list" + query, cfg.Get().VoiceChat.RelayTimeoutSeconds, ct);
+    return relayError is not null || raw is null
+        ? Results.Json(new { ok = false, error = relayError ?? "relay_bad_answer" }, statusCode: 502)
+        : Results.Text(raw, "application/json", statusCode: status);
 });
 
 // App console (widget): the focused app's profile (labels only) and its keys, by profile id and slot.
@@ -1702,7 +1883,11 @@ app.MapGet("/api/approvals", (ApprovalStore a) =>
     Results.Json(new { items = a.Snapshot(), now = a.AgentNow() }));
 app.MapPost("/api/approvals/{id}", (string id, string decision, string? value, ApprovalStore a) =>
     a.Decide(id, decision, value) ? Results.Ok() : Results.NotFound());
+// Finished requests (allowed, denied, timed out, phone not around, answered on the computer first), for the
+// phone's "past requests" screen; behind the same pairing gate as everything else under /api (app.Use(gate.InvokeAsync)).
+app.MapGet("/api/approvals/history", (ApprovalStore a) => Results.Json(new { items = a.History() }));
 PhoneFilesApi.Map(app, gate);
+ChatAttachmentsApi.Map(app, gate);
 
 // Spectrum bars widget: each call keeps audio capture running for a few seconds and returns the latest bands
 // (the live stream also sends them as "spectrum" events; panels without the stream poll this instead).
@@ -2074,20 +2259,120 @@ static void AddMonitor<T>(IServiceCollection s) where T : class, IHostedService
     s.AddHostedService(sp => sp.GetRequiredService<T>());
 }
 
+static object TaskItemJson(TaskButton b) => new
+{
+    id = b.Id, name = b.Name, prompt = b.Prompt, workspace = b.Workspace,
+    running = b.Running, startedAt = b.StartedAtMs is { } ms ? ms / 1000 : (long?)null,
+};
+
+/// <summary>Body of POST /api/chat/say: the outside relay's own answer coming back for a task button or a plain
+/// chat message, loopback-only (see Program.cs's call site). TaskKey is "task:&lt;id&gt;" for a task button's
+/// answer, null for a plain chat answer.</summary>
+internal sealed record ChatSayBody(string? Text, string? Kind, string? TaskKey, bool? Ok, string? Workspace = null);
+
+/// <summary>
+/// POST/GET to the outside relay for task buttons, plain chat and the activity feed — the same relay address
+/// voice chat uses (<see cref="VoiceChatConfig.RelayUrl"/>, see VoiceChatRelay.cs), just different paths and no
+/// conversation history.
+/// </summary>
+internal static class TaskChatRelay
+{
+    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false });
+
+    public static bool TryBaseUri(ConfigStore cfg, out Uri baseUri)
+    {
+        var url = cfg.Get().VoiceChat.RelayUrl;
+        if (!string.IsNullOrWhiteSpace(url) && Uri.TryCreate(url.Trim(), UriKind.Absolute, out var u) && u.Scheme is "http" or "https")
+        {
+            baseUri = u;
+            return true;
+        }
+        baseUri = null!;
+        return false;
+    }
+
+    /// <summary>Streams a chat attachment's raw bytes straight to the relay (voice-desk), which is the only
+    /// side with the save folder mounted — see ChatAttachmentsApi.cs/CHAT.md. No JSON body: the relay reads
+    /// <paramref name="length"/> bytes off the request body itself.</summary>
+    public static async Task<(int Status, JsonDocument? Doc, string? Error)> PostStreamAsync(
+        Uri baseUri, string path, Stream body, long length, int timeoutSeconds, CancellationToken ct, HttpClient? client = null)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, path));
+            req.Content = new StreamContent(body);
+            req.Content.Headers.ContentLength = length;
+            req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+            if (TurnEndTicket.Issue(DateTimeOffset.UtcNow) is { } ticket) req.Headers.Add("X-Ticket", ticket);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 600)));
+            using var res = await (client ?? Http).SendAsync(req, HttpCompletionOption.ResponseContentRead, timeout.Token);
+            var responseBody = await res.Content.ReadAsStringAsync(timeout.Token);
+            if (!res.IsSuccessStatusCode) return ((int)res.StatusCode, null, "relay_unreachable");
+            try { return (200, JsonDocument.Parse(responseBody), null); }
+            catch (JsonException) { return (502, null, "relay_bad_answer"); }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) { return (504, null, "relay_unreachable"); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException) { return (502, null, "relay_unreachable"); }
+    }
+
+    public static async Task<(int Status, JsonDocument? Doc, string? Error)> PostAsync(
+        Uri baseUri, string path, object payload, int timeoutSeconds, CancellationToken ct, HttpClient? client = null)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, path));
+            req.Content = new StringContent(JsonSerializer.Serialize(payload), System.Text.Encoding.UTF8, "application/json");
+            if (TurnEndTicket.Issue(DateTimeOffset.UtcNow) is { } ticket) req.Headers.Add("X-Ticket", ticket);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 600)));
+            using var res = await (client ?? Http).SendAsync(req, HttpCompletionOption.ResponseContentRead, timeout.Token);
+            var body = await res.Content.ReadAsStringAsync(timeout.Token);
+            if (!res.IsSuccessStatusCode) return ((int)res.StatusCode, null, "relay_unreachable");
+            try { return (200, JsonDocument.Parse(body), null); }
+            catch (JsonException) { return (502, null, "relay_bad_answer"); }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) { return (504, null, "relay_unreachable"); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException) { return (502, null, "relay_unreachable"); }
+    }
+
+    public static async Task<(int Status, string? Body, string? Error)> GetRawAsync(
+        Uri baseUri, string path, int timeoutSeconds, CancellationToken ct, HttpClient? client = null)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri, path));
+            if (TurnEndTicket.Issue(DateTimeOffset.UtcNow) is { } ticket) req.Headers.Add("X-Ticket", ticket);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 600)));
+            using var res = await (client ?? Http).SendAsync(req, HttpCompletionOption.ResponseContentRead, timeout.Token);
+            var body = await res.Content.ReadAsStringAsync(timeout.Token);
+            return !res.IsSuccessStatusCode ? ((int)res.StatusCode, null, "relay_unreachable") : (200, body, null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) { return (504, null, "relay_unreachable"); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException) { return (502, null, "relay_unreachable"); }
+    }
+}
+
 /// <summary>Body of POST /api/pair/claim.</summary>
 internal sealed record PairClaim(string? Code);
 
 /// <summary>Body of POST /api/conversation/process.</summary>
 internal sealed record HomeAssistantVoiceRequest(string? Text);
 
-/// <summary>One earlier turn in the body of POST /api/voicechat.</summary>
-internal sealed record VoiceChatRequestTurn(string? Role, string? Text);
+/// <summary>One earlier turn in the body of POST /api/voicechat or POST /api/voicechat/relay. TaskId is the relay
+/// task that produced an assistant turn, carried only by a phone app new enough to track it — null for everything
+/// else, including every user turn.</summary>
+internal sealed record VoiceChatRequestTurn(string? Role, string? Text, string? TaskId = null);
 
 /// <summary>Body of POST /api/voicechat and POST /api/voicechat/relay: the phone's newly recognized text and,
-/// optionally, its own record of the conversation so far (oldest first; only /api/voicechat uses History). SttEngine/
-/// TtsEngine are the engine ids the phone picked for this turn (for the voice chat log, VoiceChatLog.cs; passed on
-/// to the outside relay by /api/voicechat/relay, never read by /api/voicechat's own LLM call), sent since 0.12.5 —
-/// an older app sends neither and both log as empty.</summary>
+/// optionally, its own record of the conversation so far (oldest first; both endpoints use History — /api/voicechat/relay
+/// forwards it to the outside relay, see VoiceChatRelay.cs). SttEngine/TtsEngine are the engine ids the phone picked
+/// for this turn (for the voice chat log, VoiceChatLog.cs; passed on to the outside relay by /api/voicechat/relay,
+/// never read by /api/voicechat's own LLM call), sent since 0.12.5 — an older app sends neither and both log as empty.</summary>
 internal sealed record VoiceChatRequestBody(string? Text, List<VoiceChatRequestTurn>? History, string? SttEngine = null, string? TtsEngine = null);
 
 /// <summary>Body of POST /api/voicechat/say: the outside relay's own answer coming back, loopback-only (see Program.cs's
