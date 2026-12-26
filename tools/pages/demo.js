@@ -867,6 +867,47 @@
         sessions: (audio.sessions || []).map((x) => ({ id: x.id, peak: wobble(x.peak) })) });
     }
     if (path.startsWith('/api/controls/command/') && method === 'POST') return json(await controlCommand(path.split('/').pop(), q));
+    // Task buttons (TaskButtons.cs) and the folder picker they and typed-chat share (/chat/workspaces):
+    // made-up folders and no real run, same as the rest of this file does no real work either.
+    if (path === '/api/tasks' && method === 'GET') return json({ items: store.get('pb-demo-tasks', []) });
+    if (path === '/api/tasks' && method === 'POST') {
+      const tasks = store.get('pb-demo-tasks', []);
+      const task = { id: 'demo-task-' + Date.now().toString(36), name: q.get('name') || '', prompt: q.get('prompt') || '', workspace: q.get('workspace') || '', running: false };
+      tasks.push(task);
+      store.set('pb-demo-tasks', tasks);
+      return json({ ok: true, item: task });
+    }
+    if (path === '/api/tasks/update' && method === 'POST') {
+      const tasks = store.get('pb-demo-tasks', []);
+      const task = tasks.find((t) => t.id === q.get('id'));
+      if (!task) return json({ ok: false, error: 'not_found' }, 404);
+      task.name = q.get('name') || task.name;
+      task.prompt = q.get('prompt') || task.prompt;
+      task.workspace = q.get('workspace') ?? task.workspace;
+      store.set('pb-demo-tasks', tasks);
+      return json({ ok: true, item: task });
+    }
+    if (path === '/api/tasks/delete' && method === 'POST') {
+      const tasks = store.get('pb-demo-tasks', []).filter((t) => t.id !== q.get('id'));
+      store.set('pb-demo-tasks', tasks);
+      return json({ ok: true });
+    }
+    if (path === '/api/tasks/run' && method === 'POST') {
+      const tasks = store.get('pb-demo-tasks', []);
+      const task = tasks.find((t) => t.id === q.get('id'));
+      if (!task) return json({ ok: false, error: 'not_found' }, 404);
+      task.running = true;
+      store.set('pb-demo-tasks', tasks);
+      setTimeout(() => { task.running = false; store.set('pb-demo-tasks', tasks); }, 2500);
+      return json({ ok: true });
+    }
+    if (path === '/api/chat/workspaces') {
+      const p = q.get('path') || '';
+      const roots = [{ path: '/home/demo/my-app', name: 'my app' }, { path: '/home/demo/notes', name: 'notes' }];
+      if (!p) return json({ items: roots });
+      if (p === '/home/demo/my-app') return json({ items: [{ path: '/home/demo/my-app/src', name: 'src' }, { path: '/home/demo/my-app/docs', name: 'docs' }] });
+      return json({ items: [] });
+    }
     if (path === '/api/state') return json(state(q.has('ev') ? +q.get('ev') : null));
     if (path === '/api/config') return json({ version: cfgVersion(), config: publicConfig(await config()) });
     if (path.startsWith('/api/widget/') && path.endsWith('/note') && method === 'POST') {

@@ -7,6 +7,11 @@ RELAY_PORT = int(os.environ.get("RELAY_PORT", "8787"))
 AGENT_SAY_URL = os.environ.get(
     "AGENT_SAY_URL", "http://127.0.0.1:8765/api/voicechat/say"
 )
+# Where a task button's or typed-chat's answer is pushed once it's ready (see
+# agent_client.push_chat_say and Program.cs's POST /api/chat/say).
+AGENT_CHAT_SAY_URL = os.environ.get(
+    "AGENT_CHAT_SAY_URL", "http://127.0.0.1:8765/api/chat/say"
+)
 
 CLAUDE_BIN = os.environ.get("CLAUDE_BIN", "claude")
 INTAKE_WORKSPACE = os.environ.get("INTAKE_WORKSPACE", os.getcwd())
@@ -24,6 +29,10 @@ PENDING_QUESTION_TTL_MINUTES = int(os.environ.get("RELAY_PENDING_QUESTION_TTL_MI
 SAY_QUEUE_FILE = os.path.join(STATE_DIR, "say-queue.json")
 SAY_RETRY_INTERVAL_SECONDS = float(os.environ.get("RELAY_SAY_RETRY_INTERVAL_SECONDS", "5"))
 SAY_MAX_RETRIES = int(os.environ.get("RELAY_SAY_MAX_RETRIES", "20"))
+
+# Same queue/retry shape as the say queue above, but for task-button and typed-chat
+# answers (POST /api/chat/say on the agent instead of /api/voicechat/say).
+CHAT_SAY_QUEUE_FILE = os.path.join(STATE_DIR, "chat-say-queue.json")
 
 
 def _block_test_against_prod_state():

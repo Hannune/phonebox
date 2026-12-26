@@ -3270,6 +3270,11 @@ body.offline .w-voice-chat .w-head { margin-top: 30px; }
 .tbw-btn2:active { background: rgba(255, 255, 255, .18); }
 .tbw-btn2.primary { background: rgba(76, 141, 255, .28); border-color: rgba(76, 141, 255, .55); }
 .tbw-btn2.danger { background: rgba(239, 68, 68, .28); border-color: rgba(239, 68, 68, .55); }
+.tbw-empty { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); padding: 10px 4px; text-align: center; }
+.tbw-workspace-btn { display: flex; align-items: center; text-align: left; }
+/* The standalone folder-picker (folder-picker.js's openFolderPicker), used from the task-button form: same
+   tbw-card shell as the rest of this widget's modals, with the tcw-picker-* rows typed-chat's own picker uses. */
+.tcw-picker-card { max-height: 70vh; }
 
 /* activity-list widget: two columns, workers (people) and automations (jobs), each a plain stacked list. */
 .w-activity-list { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }

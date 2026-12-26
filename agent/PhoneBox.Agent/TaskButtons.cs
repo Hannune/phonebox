@@ -60,14 +60,10 @@ public sealed class TaskButtons
         }
         catch (Exception ex) { _log.LogWarning("could not read {Path}: {Msg}", _dataPath, ex.Message); }
 
-        var defaults = new List<TaskButton>
-        {
-            new(Guid.NewGuid().ToString(), "Check mail", "Check my mail", "/home/me/work"),
-            new(Guid.NewGuid().ToString(), "Run tests", "Run the test suite", "/home/me/work"),
-            new(Guid.NewGuid().ToString(), "Status update", "Summarize what changed today", "/home/me/work"),
-        };
-        Save(defaults);
-        return defaults;
+        // No saved file yet: start with no buttons at all, rather than guessing at folders and prompts
+        // that would mean nothing on someone else's computer. The phone's empty-state message tells
+        // them to tap + to add their first one.
+        return [];
     }
 
     public IReadOnlyList<TaskButton> List()

@@ -1,5 +1,6 @@
 import { h, haptic, tp, tpv, api, store, API, PANEL_HEADERS, openHistory, pushWidgetBack, popWidgetBack, bridge } from '../main.js';
 import { W } from '../registry.js';
+import { workspaceLabel, crumbsFor, fetchWorkspaceChildren } from './folder-picker.js';
 
 // POST /api/chat only ever returns an ack; the real reply arrives later over the "chat.say" push/backfill
 // path (see pushChatSay below), so this timeout only needs to cover a few seconds. It's kept at 60s anyway:
@@ -221,26 +222,15 @@ const ENGINES = ['gemma', 'claude'];
 const ENGINE_LABEL = { gemma: () => tp('Gemma'), claude: () => tp('Claude') };
 
 // Picking a Claude-side workspace. The server (its own workspaces endpoint) reads the real folders, so there's
-// no fixed list here; these are just friendlier names for whichever roots a deployment happens to use (matching
-// the server's own label config, by the same names). The default matches what used to be hardcoded.
+// no fixed list here and no default: nothing is configured until whoever runs the agent adds a workspace to
+// its config.json (see folder-picker.js's "no folders set up yet" message and the root README). workspaceLabel
+// and crumbsFor are shared with task-buttons.js's folder field, in folder-picker.js.
 const WORKSPACE_KEY = 'typedChatWorkspace';
-const DEFAULT_WORKSPACE = '/home/me/work';
-const ROOT_LABELS = {
-  '/home/me/work': 'Work',
-  '/home/me/personal': 'Personal',
-  '/home/me/personal-tools': 'Personal tools',
-};
+const DEFAULT_WORKSPACE = '';
 const RECENT_WORKSPACES_KEY = 'typedChatRecentWorkspaces';
 const PINNED_WORKSPACES_KEY = 'typedChatPinnedWorkspaces';
 const UNREAD_WORKSPACES_KEY = 'typedChatUnreadWorkspaces';
 const RECENT_WORKSPACES_MAX = 8;
-
-function workspaceLabel(path) {
-  if (!path) return tp('Working folder');
-  if (ROOT_LABELS[path]) return ROOT_LABELS[path];
-  const base = path.replace(/\/+$/, '').split('/').pop();
-  return base || path;
-}
 function pushRecentWorkspace(path) {
   const list = store.get(RECENT_WORKSPACES_KEY, []).filter((p) => p !== path);
   list.unshift(path);
@@ -400,38 +390,23 @@ W['typed-chat'] = {
     pickerHereBtn.type = 'button';
     picker.append(pickerTabs, pickerCrumbs, pickerSearch, pickerList, pickerHereBtn);
 
-    let browsePath = ''; // '' = the three roots; anything else looks just below that folder
+    let browsePath = ''; // '' = the configured roots; anything else looks just below that folder
     let browseChildren = [];
     let browseLoadToken = 0;
-
-    function crumbsFor(path) {
-      if (!path) return [];
-      const root = Object.keys(ROOT_LABELS).find((r) => path === r || path.startsWith(r + '/'));
-      if (!root) return [{ label: path, path }];
-      const crumbs = [{ label: ROOT_LABELS[root], path: root }];
-      const rest = path.slice(root.length).replace(/^\/+/, '');
-      if (!rest) return crumbs;
-      let acc = root;
-      for (const part of rest.split('/')) {
-        acc += '/' + part;
-        crumbs.push({ label: part, path: acc });
-      }
-      return crumbs;
-    }
 
     async function loadBrowse(path) {
       const token = ++browseLoadToken;
       pickerList.replaceChildren(h('div', 'tcw-picker-empty', tp('Loading…')));
-      let r;
+      let items;
       try {
-        r = await api('/chat/workspaces' + (path ? '?path=' + encodeURIComponent(path) : ''), 'GET', 8000);
+        items = await fetchWorkspaceChildren(path);
       } catch (_) {
         if (token === browseLoadToken) pickerList.replaceChildren(h('div', 'tcw-picker-empty', tp('Could not reach the computer.')));
         return;
       }
       if (token !== browseLoadToken) return;
       browsePath = path;
-      browseChildren = Array.isArray(r?.items) ? r.items : [];
+      browseChildren = items;
       renderCrumbs();
       renderPickerList();
     }
@@ -479,7 +454,13 @@ W['typed-chat'] = {
       pickerCrumbs.hidden = false;
       pickerHereBtn.hidden = !browsePath;
       const filtered = browseChildren.filter((c) => !filter || c.name.toLowerCase().includes(filter));
-      if (!filtered.length) { pickerList.replaceChildren(h('div', 'tcw-picker-empty', tp('No folders here.'))); return; }
+      if (!filtered.length) {
+        const msg = !browsePath && !browseChildren.length
+          ? tp('No folders are set up yet. Add one to the agent\u2019s workspaces setting.')
+          : tp('No folders here.');
+        pickerList.replaceChildren(h('div', 'tcw-picker-empty', msg));
+        return;
+      }
       pickerList.replaceChildren(...filtered.map((c) => {
         const row = h('button', 'tcw-picker-row', h('span', 'tcw-picker-row-name', c.name));
         row.type = 'button';

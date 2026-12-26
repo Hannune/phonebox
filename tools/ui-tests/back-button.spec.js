@@ -107,7 +107,7 @@ test('Back on the chat folder picker goes up one crumb, then closes it, before t
   await expect(page.locator('.tcw-picker')).toBeVisible();
   await expect(page.locator('.tcw-picker-row-name')).toHaveText('work');
   await page.locator('.tcw-picker-row').click(); // browse into /home/me/work
-  await expect(page.locator('.tcw-crumb.on')).toHaveText('Work'); // ROOT_LABELS' own name for this root
+  await expect(page.locator('.tcw-crumb.on')).toHaveText('work'); // the server's own "name" for this root
   await expect(page.locator('.tcw-picker-row-name')).toHaveText('inner');
 
   expect(await back(page)).toBe(true);

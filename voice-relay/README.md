@@ -96,6 +96,33 @@ headroom past that.
 
 Set `AGENT_SAY_URL` in `.env` to the agent's own `/api/voicechat/say` endpoint (default
 `http://127.0.0.1:8765/api/voicechat/say`, 8765 being the agent's own default port).
+Set `AGENT_CHAT_SAY_URL` the same way for the agent's `/api/chat/say` endpoint (default
+`http://127.0.0.1:8765/api/chat/say`) — that's the one used by task buttons and typed
+chat (see below), not by voice chat.
+
+## Task buttons and the chat folder picker
+
+**This runs commands on your own computer, chosen from your phone.** A task button's
+"sentence to run" and anything typed into chat both become a Claude Code prompt that
+runs with normal file tools in whichever workspace folder you picked — the same way
+the worker Claude call for voice chat does. Only enable it on a workspace you're
+comfortable letting your phone trigger work in, and only list workspaces in
+`config.json` that you'd be fine with Claude Code editing unattended.
+
+Task buttons (the agent's `/api/tasks/run`) and typed chat (`/api/chat`) both reuse
+the `workspaces` list from `config.json` (the same one the voice path's folder-picker
+chat uses, step 2 above) through `GET /relay/task` and `GET /relay/chat`'s shared
+`workspaces.allowed_root_for` check: a workspace path that isn't itself one of the
+configured folders, or a subfolder of one, is refused outright — nothing runs, and the
+phone gets back one fixed, friendly sentence saying so. The phone's folder picker
+(`GET /chat/workspaces` on the agent, `GET /workspaces/list` here) only ever lists
+folders from that same configured set, so there's no free-text path field to guess at
+on the phone side either; if `config.json` has no `workspaces` yet, the picker tells
+you that instead of showing an empty, unexplained list.
+
+If you don't want either feature reachable at all, simply leave `workspaces` empty (or
+unset) in `config.json` — every task-button run and every chat message is then refused
+before anything executes, regardless of what folder a request claims.
 
 ## Endpoints
 
@@ -122,6 +149,20 @@ Set `AGENT_SAY_URL` in `.env` to the agent's own `/api/voicechat/say` endpoint (
 - `POST /relay/test-say` — pushes a `say` directly to the agent without running the
   pipeline, for testing that leg in isolation. Body: `{"say": "...", "raw": "...",
   "kind": "done", "taskId": "test"}`.
+- `GET /workspaces/list?path=...` — the folder picker behind task buttons' and typed
+  chat's "choose a folder" button. No `path` lists the configured workspace roots
+  (`config.json`'s `workspaces`); a `path` lists that folder's own subfolders. A path
+  outside every configured root gets back no items — the phone never learns whether it
+  even exists.
+- `POST /relay/task` — runs a task button. Body: `{"text": "...", "workspace": "...",
+  "taskKey": "..."}`. Refuses immediately (no Claude call, nothing runs) if `workspace`
+  isn't one of the configured workspaces or a subfolder of one; otherwise acks right
+  away (`{"ack": "Working on it.", "taskId": "..."}`) and pushes the result later to
+  the agent's `/api/chat/say` (see `AGENT_CHAT_SAY_URL`).
+- `POST /relay/chat` — typed chat. Body: `{"text": "...", "engine": "claude", "workspace":
+  "...", "requestId": "...", "newSession": false, "attachmentIds": [...]}`. Same
+  workspace check and ack/push pattern as `/relay/task`; `engine` values other than
+  `"claude"` get a clean "not supported yet" ack instead of running anything.
 
 ## How a result becomes speech
 

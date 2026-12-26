@@ -194,6 +194,52 @@ def enqueue_say(say: str, raw: str, kind: str, task_id: str) -> str:
     return say_id
 
 
+def read_chat_say_queue():
+    """Same shape and reasoning as read_say_queue, but for the task-button/typed-chat
+    answer queue (see agent_client.push_chat_say)."""
+    _ensure_state_dir()
+    if not os.path.exists(config.CHAT_SAY_QUEUE_FILE):
+        return []
+    with open(config.CHAT_SAY_QUEUE_FILE, "r", encoding="utf-8") as f:
+        try:
+            return json.load(f)
+        except json.JSONDecodeError:
+            return []
+
+
+def write_chat_say_queue(items):
+    _ensure_state_dir()
+    tmp_path = config.CHAT_SAY_QUEUE_FILE + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            json.dump(items, f, ensure_ascii=False, indent=2)
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+    os.replace(tmp_path, config.CHAT_SAY_QUEUE_FILE)
+
+
+def enqueue_chat_say(text: str, kind: str, task_key: str, ok: bool, workspace: str) -> str:
+    """Write a chat/task-button answer to the queue file before attempting to deliver
+    it, so retries survive a restart. The id guards against delivering it twice."""
+    say_id = str(uuid.uuid4())
+    items = read_chat_say_queue()
+    items.append(
+        {
+            "sayId": say_id,
+            "text": text,
+            "kind": kind,
+            "taskKey": task_key,
+            "ok": ok,
+            "workspace": workspace,
+            "createdAt": datetime.datetime.now().isoformat(),
+            "attempts": 0,
+        }
+    )
+    write_chat_say_queue(items)
+    return say_id
+
+
 def upsert_voice_session(workspace: str, session_id: str, prompt: str):
     """Called only after a worker Claude call succeeded (a failed session never becomes
     resumable)."""

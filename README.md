@@ -27,6 +27,7 @@ PhoneBox already solves the first part well: it puts Claude Code's permission pr
 | Phone file fetch | Done (debug test build) | Claude Code lists and fetches files from folders you pick on the phone, during a conversation, through three MCP tools: `phone_list_files`, `phone_get_file`, `phone_recent_files`. A file outside the folders you picked still needs a tap to allow on the phone, even with Android's all-files permission turned on |
 | Notifications | Planned | Send mail alerts and job events from my server to the phone |
 | Voice conversation | Done (text path, debug test build) | A typed request goes through the PhoneBox agent and voice-relay to Claude Code; a follow-up resumes the same session. Picking which chat folder a request should run in, and attaching a photo or file to a chat message, have been confirmed end to end with a stand-in for the Claude CLI, not the real one yet. Microphone and speaker weren't tested for this build |
+| Task buttons | Done | One tap on the phone runs a saved sentence through Claude Code in a folder you picked, same as typed chat. A fresh install starts with no buttons at all — tap **+** to add your first one. The folder field reuses the same picker typed chat's folder field uses, limited to the workspaces you configured (see [Task buttons](#task-buttons-run-a-saved-prompt-with-one-tap) below). Confirmed with the same Claude CLI stand-in as the chat path above, not the real CLI yet |
 
 <p align="center"><img src="docs/hannune/overview.svg" width="860" alt="Phone and local server connected over a private network: approve or deny, notifications, phone file fetch, voice conversation"></p>
 
@@ -124,6 +125,37 @@ answer follows afterward as a single separate reply once it's ready — never bo
 Speech-to-text options, including an offline Whisper tiny model you can download on the phone:
 
 <img src="docs/hannune/voice-chat-settings.png" width="420" alt="Voice chat settings screen listing speech-to-text engines: the phone's built-in speech recognition, selected, and Whisper tiny, 74.1 MB, not downloaded">
+
+## Task buttons: run a saved prompt with one tap
+
+A task button saves a short prompt ("run the test suite and report any failures") and
+a workspace folder, so a one-tap run from the phone works the same way as typing it
+into chat, without retyping it each time. It goes through the same
+[voice-relay](voice-relay/README.md) setup as voice chat above, over the same
+`/api/tasks/run` → `/relay/task` path.
+
+**This runs commands on your own computer, chosen from your phone** — the same
+Claude-Code-with-file-tools call typed chat makes, just triggered by a tap instead of
+typed text. Only set it up with workspace folders you're comfortable letting the phone
+trigger unattended work in; see voice-relay's
+[Task buttons and the chat folder picker](voice-relay/README.md#task-buttons-and-the-chat-folder-picker)
+for exactly how the allowed-folder check works and how to turn the feature off
+(leave `workspaces` empty in voice-relay's `config.json` and every run is refused).
+
+A fresh install starts with no task buttons at all:
+
+<img src="docs/hannune/task-buttons-empty.png" width="420" alt="Task buttons widget with no buttons yet and a + button above a message that says tap + to add one">
+
+Tap **+** to add one. The folder field opens the same folder picker typed chat uses,
+limited to whichever workspaces you configured for voice-relay — there's no free-text
+field to mistype a path into:
+
+<img src="docs/hannune/task-buttons-add.png" width="420" alt="Add a task button form with a name field, a sentence to run field, and a Choose a folder button that opens the shared folder picker">
+
+A tap runs it (the button greys out while it's running); holding a button opens
+**Edit** and **Delete**:
+
+<img src="docs/hannune/task-buttons-running.png" width="420" alt="Task buttons widget with one button, Run tests, greyed out while it runs">
 
 ## Reaching your server from anywhere
 

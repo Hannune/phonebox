@@ -25,7 +25,11 @@ async def handle_auth_error(task_id: str, raw_text: str):
         "rawExcerpt": raw_text[:2000],
     }
     result = await _post_webhook(payload)
-    log_event("auth_error_detected", taskId=task_id, webhookResult=result, **payload)
+    # payload is the outgoing webhook body, with its own "event"/"taskId" keys meant for the receiver —
+    # splatting it straight into log_event (whose own first argument is also named "event") collided with
+    # both of those, so only the fields log_event doesn't already have a name for go through **.
+    log_event("auth_error_detected", taskId=task_id, webhookResult=result,
+              message=payload["message"], rawExcerpt=payload["rawExcerpt"])
     return result
 
 
@@ -40,5 +44,6 @@ async def handle_pipeline_failure(task_id: str, stage: str, note: str, raw_text:
         "rawExcerpt": raw_text[:2000],
     }
     result = await _post_webhook(payload)
-    log_event("pipeline_failure_detected", taskId=task_id, webhookResult=result, **payload)
+    log_event("pipeline_failure_detected", taskId=task_id, webhookResult=result,
+              stage=stage, message=payload["message"], rawExcerpt=payload["rawExcerpt"])
     return result

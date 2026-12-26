@@ -12,10 +12,9 @@ public sealed class TaskButtonsTests : IDisposable
     private TaskButtons New() => new(new ListLogger<TaskButtons>(), _path);
 
     [Fact]
-    public void FirstLoadSeedsTheThreeDefaultButtons()
+    public void FirstLoadHasNoButtons()
     {
-        var names = New().List().Select(b => b.Name).ToList();
-        Assert.Equal(["Check mail", "Run tests", "Status update"], names);
+        Assert.Empty(New().List());
     }
 
     [Fact]

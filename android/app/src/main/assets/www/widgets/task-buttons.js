@@ -1,6 +1,7 @@
 import { h, haptic, idle, tp, api, API, PANEL_HEADERS } from '../main.js';
 import { W } from '../registry.js';
 import { subscribeChatSay } from './typed-chat.js';
+import { workspaceLabel, openFolderPicker } from './folder-picker.js';
 
 const POLL_MS = 4000;
 const POST_TIMEOUT_MS = 10_000;
@@ -81,6 +82,10 @@ W['task-buttons'] = {
     }
 
     function render() {
+      if (!tasks.length) {
+        list.replaceChildren(h('div', 'tbw-empty', tp('No task buttons yet. Tap + above to add one.')));
+        return;
+      }
       list.replaceChildren(...tasks.map((task) => {
         const b = h('button', 'tbw-btn');
         b.append(h('span', 'tbw-btn-label', task.name || task.id));
@@ -150,10 +155,23 @@ W['task-buttons'] = {
       promptInput.className = 'tbw-input';
       promptInput.placeholder = tp('Sentence to run');
       promptInput.value = existing?.prompt || '';
-      const workspaceInput = document.createElement('input');
-      workspaceInput.className = 'tbw-input';
-      workspaceInput.placeholder = tp('Folder');
-      workspaceInput.value = existing?.workspace || '';
+      // A button showing the chosen folder, rather than a text field to type a path from memory: opens the
+      // same folder-picker typed-chat uses (folder-picker.js), so the choice is always one of the folders
+      // the agent is actually configured to work in.
+      let workspace = existing?.workspace || '';
+      const workspaceBtn = h('button', 'tbw-input tbw-workspace-btn');
+      workspaceBtn.type = 'button';
+      function renderWorkspaceBtn() {
+        workspaceBtn.textContent = workspace ? workspaceLabel(workspace) : tp('Choose a folder\u2026');
+      }
+      renderWorkspaceBtn();
+      workspaceBtn.onclick = () => {
+        haptic();
+        openFolderPicker({
+          current: workspace,
+          onChoose: (path) => { workspace = path; renderWorkspaceBtn(); },
+        });
+      };
       const cancel = h('button', 'tbw-btn2', tp('Cancel'));
       cancel.type = 'button';
       cancel.onclick = () => wrap.remove();
@@ -162,7 +180,6 @@ W['task-buttons'] = {
       save.onclick = async () => {
         const name = nameInput.value.trim();
         const prompt = promptInput.value.trim();
-        const workspace = workspaceInput.value.trim();
         if (!name || !prompt) return;
         save.disabled = true;
         try {
@@ -175,7 +192,7 @@ W['task-buttons'] = {
         }
       };
       const actions = h('div', 'tbw-actions', cancel, save);
-      const card = h('div', 'tbw-card', nameInput, promptInput, workspaceInput, actions);
+      const card = h('div', 'tbw-card', nameInput, promptInput, workspaceBtn, actions);
       wrap.append(card);
       document.body.append(wrap);
       nameInput.focus();

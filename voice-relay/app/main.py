@@ -14,6 +14,7 @@ from . import claude_runner
 from . import agent_client
 from . import notify
 from . import question_detect
+from . import workspaces
 from .logging_util import log_event
 
 app = FastAPI()
@@ -33,7 +34,23 @@ class TestSayBody(BaseModel):
     taskId: str = "test"
 
 
+class RelayTaskBody(BaseModel):
+    text: str
+    workspace: str = ""
+    taskKey: str = ""
+
+
+class RelayChatBody(BaseModel):
+    text: str
+    engine: str = "claude"
+    workspace: str | None = None
+    requestId: str | None = None
+    newSession: bool = False
+    attachmentIds: list[str] | None = None
+
+
 _say_retry_task = None
+_chat_say_retry_task = None
 
 # How long /relay/say holds the HTTP response open waiting for the real answer
 # before falling back to a one-time spoken placeholder and finishing via push instead.
@@ -166,7 +183,7 @@ def _spawn_guarded(coro, stage: str, task_id: str = "", entry: dict | None = Non
 
 @app.on_event("startup")
 async def on_startup():
-    global _say_retry_task
+    global _say_retry_task, _chat_say_retry_task
     interrupted = state.mark_running_tasks_interrupted()
     log_event("startup", interrupted_count=len(interrupted), interrupted=interrupted)
     for ev in interrupted:
@@ -179,6 +196,7 @@ async def on_startup():
     # The say queue survives a restart in its state file, so the retry loop needs to
     # start running again too.
     _say_retry_task = _spawn_guarded(agent_client.retry_loop(), stage="say_retry_loop")
+    _chat_say_retry_task = _spawn_guarded(agent_client.chat_retry_loop(), stage="chat_say_retry_loop")
 
 
 @app.get("/healthz")
@@ -441,3 +459,106 @@ async def _run_task_pipeline(task_id: str, text: str, entry: dict):
             source="worker_question",
         )
     await _deliver_answer(task_id, entry, say=summary, raw=raw_text, kind=kind)
+
+
+@app.get("/workspaces/list")
+async def workspaces_list(path: str | None = None):
+    """Folder picker for the phone's task buttons and typed-chat: no path lists the
+    configured workspace roots (config.json's "workspaces"); a path lists that folder's
+    own subfolders. A path outside every configured root gets back no items at all —
+    the phone never learns whether it even exists."""
+    if not path:
+        return {"items": workspaces.list_roots()}
+    found = workspaces.list_subfolders(path)
+    if found is None:
+        found = []
+    return {"items": found}
+
+
+async def _run_workspace_prompt(task_id: str, task_key: str, workspace: str, prompt: str):
+    """Shared by /relay/task and /relay/chat's "claude" engine: runs prompt in
+    workspace with the worker Claude call and pushes the result to the agent's
+    /api/chat/say, keyed by task_key so the agent can unlock the task button (if any)
+    that started it."""
+    state.append_task_event(task_id, "running", workspace=workspace, text=prompt)
+    result = await claude_runner.call_worker_claude(workspace, prompt, resume_session_id=None, task_id=task_id)
+
+    if result.get("auth_error"):
+        state.append_task_event(task_id, "error", workspace=workspace, note="worker auth error")
+        await notify.handle_auth_error(task_id, result.get("raw", ""))
+        await agent_client.push_chat_say(
+            text="The worker Claude's login looks like it expired.",
+            kind="error", task_key=task_key, ok=False, workspace=workspace,
+        )
+        return
+
+    if result.get("timed_out"):
+        state.append_task_event(task_id, "error", workspace=workspace, note="worker timed out")
+        await agent_client.push_chat_say(
+            text="This is taking too long, so I gave up on it.",
+            kind="error", task_key=task_key, ok=False, workspace=workspace,
+        )
+        return
+
+    if not result.get("ok"):
+        state.append_task_event(task_id, "error", workspace=workspace, note="worker failed", raw=result.get("raw", ""))
+        await agent_client.push_chat_say(
+            text="Something went wrong while working on this.",
+            kind="error", task_key=task_key, ok=False, workspace=workspace,
+        )
+        return
+
+    state.upsert_voice_session(workspace, result["sessionId"], prompt)
+    raw_text = result.get("raw", "")
+    summary = _extract_spoken(raw_text)
+    state.append_task_event(task_id, "done", workspace=workspace, sessionId=result["sessionId"], raw=raw_text, say=summary)
+    await agent_client.push_chat_say(text=summary, kind="done", task_key=task_key, ok=True, workspace=workspace)
+
+
+@app.post("/relay/task")
+async def relay_task(body: RelayTaskBody):
+    """A task button's run. Always answers right away with a short acknowledgement —
+    unlike /relay/say, this never holds the HTTP response open — and pushes the real
+    result to the agent's /api/chat/say once the worker Claude call finishes, which
+    unlocks the button (see Program.cs's POST /api/tasks/run and /api/chat/say)."""
+    task_id = str(uuid.uuid4())
+    log_event("relay_task_received", taskId=task_id, taskKey=body.taskKey, workspace=body.workspace, textLength=len(body.text))
+
+    if not body.workspace or workspaces.allowed_root_for(body.workspace) is None:
+        state.append_task_event(task_id, "error", workspace=body.workspace, note="workspace not in the configured workspaces")
+        return {"ack": "That folder isn't one of the ones I'm allowed to work in.", "taskId": task_id}
+
+    _spawn_guarded(
+        _run_workspace_prompt(task_id, body.taskKey, body.workspace, body.text),
+        stage="relay_task", task_id=task_id,
+    )
+    return {"ack": "Working on it.", "taskId": task_id}
+
+
+@app.post("/relay/chat")
+async def relay_chat(body: RelayChatBody):
+    """A typed-chat message (see Program.cs's POST /api/chat). Same immediate-ack,
+    later-push shape as /relay/task. Only the "claude" engine is implemented here —
+    there is no local language model in this relay (see the README) — "gemma" gets a
+    polite error back instead of a 502."""
+    task_id = str(uuid.uuid4())
+    log_event(
+        "relay_chat_received", taskId=task_id, engine=body.engine, workspace=body.workspace,
+        requestId=body.requestId, textLength=len(body.text),
+    )
+
+    if body.engine != "claude":
+        ack = 'This relay does not support the "' + body.engine + '" engine yet. Use Claude.'
+        return {"ack": ack, "taskId": task_id}
+
+    workspace = body.workspace or ""
+    if not workspace or workspaces.allowed_root_for(workspace) is None:
+        state.append_task_event(task_id, "error", workspace=workspace, note="workspace not in the configured workspaces")
+        return {"ack": "That folder isn't one of the ones I'm allowed to work in.", "taskId": task_id}
+
+    task_key = body.requestId or task_id
+    _spawn_guarded(
+        _run_workspace_prompt(task_id, task_key, workspace, body.text),
+        stage="relay_chat", task_id=task_id,
+    )
+    return {"ack": "Working on it.", "taskId": task_id}
