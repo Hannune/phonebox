@@ -45,7 +45,10 @@ for (const distance of [undefined, 2]) {
     const body = page.locator('body');
     const dots = page.locator('#dots');
     await expect(body).toHaveClass(/shifted/);
-    await expect(page.locator('#pager .page').first()).toHaveCSS('padding-bottom', '17px');
+    // 24px, not the old flat 17px: #dots's own real measured height (observeDots, 2026-12-27) - a 22px dot plus its
+    // 1px top+bottom border - is now what the page reserves under it, not a guess that used to under-reserve by 5px
+    // (a six-page-layout screenshot caught the dots row actually overlapping a widget's own bottom edge by that much).
+    await expect(page.locator('#pager .page').first()).toHaveCSS('padding-bottom', '24px');
     await page.addStyleTag({ content: 'body.shifted { transition: none !important }' });
     const before = await dots.boundingBox();
     expect(await shift(page)).toBe('0px 0px');
@@ -61,13 +64,17 @@ for (const distance of [undefined, 2]) {
   });
 }
 
-test('hidden page navigation keeps the usual padding with pixel shift enabled', async ({ page }) => {
+test('hidden page navigation still reserves room for #apHistBtn with pixel shift enabled', async ({ page }) => {
+  // "hidden" (Settings > Display > Page navigation) turns off the per-page dot/all/pause trio, not #dots itself:
+  // #apHistBtn still lives in it and sits in the same spot every time, so it needs the same burn-in clearance as
+  // the ordinary page dots did (2026-12-27 - this used to assume "hidden" meant nothing was left to protect).
   await show(page, { pixelShift: true, pixelShiftDistance: 8, pageBar: 'hidden' });
-  await expect(page.locator('#dots')).toBeHidden();
-  await expect(page.locator('#pager .page').first()).toHaveCSS('padding-bottom', '17px');
+  await expect(page.locator('#dots')).toBeVisible();
+  await expect(page.locator('#apHistBtn')).toBeVisible();
+  await expect(page.locator('#pager .page').first()).toHaveCSS('padding-bottom', '38px');
 });
 
-test('removing the last extra page releases the space reserved for navigation', async ({ page }) => {
+test('removing the last extra page keeps the space reserved for #apHistBtn, now alone in #dots', async ({ page }) => {
   await show(page, { pixelShift: true, pixelShiftDistance: 8 });
   const panel = page.locator('#pager .page').first();
   await expect(page.locator('#dots')).toBeVisible();
@@ -77,8 +84,10 @@ test('removing the last extra page releases the space reserved for navigation', 
     cfg.pages.pop();
     buildLayout();
   });
-  await expect(page.locator('#dots')).toBeHidden();
-  await expect(panel).toHaveCSS('padding-bottom', '17px');
+  // one page left: no more page dots, but #apHistBtn is still there and still needs the same clearance (2026-12-27)
+  await expect(page.locator('#dots .dot')).toHaveCount(0);
+  await expect(page.locator('#apHistBtn')).toBeVisible();
+  await expect(panel).toHaveCSS('padding-bottom', '38px');
 });
 
 for (const controls of [

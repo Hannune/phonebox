@@ -79,9 +79,13 @@ test('a side bar shown by a touch stays centred with the controls at the top', a
   expect(Math.abs(bar.y + bar.height / 2 - 200)).toBeLessThan(2);
 });
 
-test('hidden: no dots on screen, the pages keep the whole screen, and the volume keys and a long press still get around', async ({ page }) => {
+test('hidden: no dot/all/pause on screen (only the History button stays reachable), the pages keep the whole screen, and the volume keys and a long press still get around', async ({ page }) => {
   await show(page, { pageBar: 'hidden' });
-  await expect(page.locator('#dots')).toBeHidden();
+  await expect(page.locator('#dots')).toBeVisible(); // #apHistBtn still lives here (2026-12-27), so the row itself stays
+  await expect(page.locator('#dots .dot').first()).toBeHidden();
+  await expect(page.locator('#dots .page-all')).toBeHidden();
+  await expect(page.locator('#dots .page-pause')).toBeHidden();
+  await expect(page.locator('#apHistBtn')).toBeVisible();
   const box = await pagerBox(page);
   expect(box.h).toBe(400);
   await page.evaluate(() => window.onAndroidKey('next'));

@@ -3043,12 +3043,19 @@ export function togglePagePaused() {
 export function buildDots() {
   const dots = $('dots');
   const hasPageDots = pages.length > 1;
-  document.body.classList.toggle('has-page-dots', hasPageDots);
+  // has-page-dots now means "#dots itself is on screen", true even with one page: #apHistBtn always lives in it, so
+  // the pixel-shift clearance (style.css's --shift-clear-*) it drives must always apply too, not just when there
+  // happen to be page dots to go with it (2026-12-27 - burnin.spec.js caught the stale single-page case).
+  document.body.classList.add('has-page-dots');
+  // Even with one page (or the page bar turned off in Settings), #apHistBtn still needs the one row every page
+  // reserves real space for — so #dots is never fully hidden any more, only the per-page controls inside it are
+  // (2026-12-27; the old floating #apHistBtn had no such gap and was always reachable, so this one must be too).
   if (!hasPageDots) {
     pagePauseBtn = pageAllBtn = null;
-    dots.replaceChildren();
+    dots.replaceChildren($('apHistBtn'));
     dots.classList.remove('paused');
-    dots.hidden = true;
+    dots.hidden = false;
+    fitPageBar();
     return;
   }
   pagePauseBtn = h('button', 'page-pause',
@@ -3078,7 +3085,7 @@ export function buildDots() {
     openOverview();
   });
   dots.style.setProperty('--n', pages.length);
-  dots.replaceChildren(...pages.map(dot), pageAllBtn, pagePauseBtn);
+  dots.replaceChildren(...pages.map(dot), pageAllBtn, pagePauseBtn, $('apHistBtn'));
   dots.hidden = false;
   syncPagePauseUi();
   fitPageBar();
@@ -3690,7 +3697,7 @@ $('dots').addEventListener('pointerdown', (e) => {
     if (opening) { scrubbed = true; return; } // this touch only opens the bar
   }
   if (e.pointerType === 'mouse' && e.button !== 0) return;
-  if (e.target.closest('.page-pause, .page-all')) return;
+  if (e.target.closest('.page-pause, .page-all, #apHistBtn')) return;
   dotsHoldStart = [e.clientX, e.clientY];
   scrubFrom = { a: along(e), c: across(e), id: e.pointerId, at: null };
   dotsHoldTimer = setTimeout(() => {
@@ -3746,7 +3753,7 @@ $('dots').addEventListener('click', (e) => {
     }
   }
   if (scrubbed) { scrubbed = false; e.preventDefault(); e.stopPropagation(); return; }
-  if (e.target.closest('.page-pause, .page-all')) return;
+  if (e.target.closest('.page-pause, .page-all, #apHistBtn')) return;
   const dot = e.target.closest('.dot');
   const i = dot ? +dot.dataset.i : -1;
   if (i >= 0 && i !== curPage && i < pages.length) { haptic(); goPage(i, Math.abs(i - curPage) > 1); return; }
@@ -4391,6 +4398,7 @@ export function tick() {
   }
   applyBurnIn();
   document.body.classList.toggle('controls-top', cfg.display?.controlsTop === true && !controlsSide());
+  measurePtitle();
   applyPageBar();
   if (!nightOn) { emit('tick'); updatePhotoBg(); }
   // AOD can stay up for hours: a timer or Pomodoro set before it must still go off (alarmWake lights the screen)
@@ -4918,8 +4926,80 @@ function beat() {
   for (const n of [2, 3, 4]) cl.toggle('beat-' + n, Math.floor(beatN / n) % 2 === 1);
 }
 
+/** #pcBanner (the "PC not connected" pill + Wake button) is a real flow element above #pager now, not a floating
+ *  overlay (2026-12-27): --offline-h is its measured height, so #pager/.page shrink by exactly that much and the
+ *  banner never sits on top of a page's own content. ResizeObserver, not a guessed pixel height, because the
+ *  banner's own height changes with its content (the Wake note can wrap to more than one line) and with locale
+ *  (translated text is a different length). 0px whenever it has nothing to show (both children stay display:none/
+ *  [hidden] then, so its own box has no content and no padding adds height — see #pcBanner in style.css). */
+function observePcBanner() {
+  const el = $('pcBanner');
+  // very old WebViews (pre-Chrome 64, below this app's minSdk 21 baseline in practice) lack ResizeObserver; the
+  // CSS fallback (var(--offline-h, 0px)) then just always reads as 0, same as before this banner existed.
+  if (!el || typeof ResizeObserver !== 'function') return;
+  const ro = new ResizeObserver(() => {
+    document.documentElement.style.setProperty('--offline-h', `${Math.ceil(el.getBoundingClientRect().height)}px`);
+  });
+  ro.observe(el);
+}
+
+/** #ptitle (the page-name pill shown briefly on a page jump, "🏠 Home") is `position:fixed` over the top of
+ *  whatever page is showing; a page filling its whole grid (as a full-page widget does) had nothing
+ *  under it, so the pill sat on top of that page's own top-row content (2026-12-27, found from a six-page-layout
+ *  screenshot: the pill covered a widget's own title). Reserving `getBoundingClientRect().bottom` was tried first
+ *  and measured short every time: `.on` only moves the pill with a CSS `transform` (a slide-down entrance, `translate
+ *  (-50%, -8px)` to `(-50%, 0)`), which `getBoundingClientRect()` happily reports but `ResizeObserver` does not fire
+ *  for (transform never changes the border-box size it watches) - so the one-time measurement landed on whichever
+ *  of the two the pill happened to be in at that moment, 8px short whenever it was the resting "on" position that
+ *  needed reserving. `top` (the CSS property, not the transform) plus `offsetHeight` are both untouched by
+ *  transform, and together give the pill's own resting bottom edge directly: real and deterministic, and still
+ *  reactive to an actual size change (a wrapped two-line name) through the same ResizeObserver. */
+function measurePtitle() {
+  const el = $('ptitle');
+  if (!el) return;
+  // showPageName() (below) itself never shows the pill with fewer than 2 pages - reserving room for it anyway on a
+  // single-page config wasted real height a widget could have used instead (2026-12-27, a handful of tiny fixed-size
+  // widget tests at very short viewports, e.g. 300x200, broke from this round's own fix before this one check was
+  // added: the pill structurally can never appear there, so 0 is the true measured reservation, not a guess).
+  if (pages.length < 2) { document.documentElement.style.setProperty('--ptitle-h', '0px'); return; }
+  const top = parseFloat(getComputedStyle(el).top) || 0;
+  document.documentElement.style.setProperty('--ptitle-h', `${Math.ceil(top + el.offsetHeight)}px`);
+}
+function observePtitle() {
+  const el = $('ptitle');
+  // ResizeObserver alone would miss body.controls-top moving the pill from top:10px to top:34px (tick(), below,
+  // toggles that class): no border-box size change there for it to fire on, just a different `top`. tick() already
+  // runs every second for other reasons, so it re-measures too - belt and suspenders, not a guess either way.
+  if (el && typeof ResizeObserver === 'function') new ResizeObserver(measurePtitle).observe(el);
+  measurePtitle();
+}
+
+/** #dots (page dots / #apHistBtn / page-all / page-pause, the floating pill at the bottom, top or either side -
+ *  Settings › Display › controls on a side/top) is `position:fixed`, so a page's own padding on that edge is the
+ *  only thing keeping its content clear of it, and that padding used to be a guessed constant (17px bottom/top,
+ *  26px left/right) instead of the pill's real size. The pill's own height/width changes with locale (apHistBtn's
+ *  label), with how many pages there are (clamped dot width) and with whether #apHistBtn is the only thing left in
+ *  it (dots-hidden) - so it is measured the same way #pcBanner is, not guessed (2026-12-27, caught by a six-page-layout
+ *  screenshot: the dots row's own top edge sat 5px above the page's reserved 17px, overlapping the last widget
+ *  row). The docked page bar (body.pagebar-docked, --pb-h/--pb-w) sets #dots's own size from those vars already,
+ *  so measuring #dots there would be circular; it is left out of this observer on purpose. */
+function observeDots() {
+  const el = $('dots');
+  if (!el || typeof ResizeObserver !== 'function') return;
+  const ro = new ResizeObserver(() => {
+    if (document.body.classList.contains('pagebar-docked')) return;
+    const r = el.getBoundingClientRect();
+    document.documentElement.style.setProperty('--dots-h', `${Math.ceil(r.height)}px`);
+    document.documentElement.style.setProperty('--dots-w', `${Math.ceil(r.width)}px`);
+  });
+  ro.observe(el);
+}
+
 // ---------------------------------------------------------------- start
 nightBeforeBuild();
+observePcBanner();
+observeDots();
+observePtitle();
 buildLayout();
 applyDisplay();
 tick();

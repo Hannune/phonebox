@@ -109,8 +109,10 @@ button { font: inherit; color: inherit; background: none; border: 0; }
 #pager {
   position: relative;
   display: flex;
-  height: 100dvh; /* not 100vh: dvh follows the WebView's actual visible viewport as the system bars show or
-    hide, instead of a value fixed at the first layout */
+  /* not 100vh: dvh follows the WebView's actual visible viewport as the system bars show or hide, instead of a
+     value fixed at the first layout. --offline-h (main.js observePcBanner) is #pcBanner's own real height, 0 when
+     it has nothing to show, so a page shrinks by exactly as much room as the banner above it is really using. */
+  height: calc(100dvh - var(--offline-h, 0px));
   overflow-x: auto;
   overflow-y: hidden;
   scroll-snap-type: x mandatory;
@@ -124,12 +126,17 @@ button { font: inherit; color: inherit; background: none; border: 0; }
 #pager.fade { opacity: 0; filter: blur(8px); }
 .page {
   flex: 0 0 100vw;
-  height: 100dvh;
+  height: calc(100dvh - var(--offline-h, 0px));
   position: relative;
   scroll-snap-align: start;
   scroll-snap-stop: always;
-  padding: max(10px, var(--shift-clear-top, 0px)) var(--pad-r)
-    max(17px, var(--shift-clear-bottom, 0px)) var(--pad-l);
+  /* --dots-h (main.js observeDots): #dots's own real rendered height, so the page's bottom-reserved room always
+     matches the floating pill that sits on top of it instead of a guessed 17px (2026-12-27).
+     --ptitle-h (observePtitle): the page-name pill's own fixed bottom edge, in the same coordinate space as this
+     padding, so the page's content never starts under the pill - its box is a constant size, so this never moves
+     when the pill is shown or not, and the page never bobs up/down across a page turn (2026-12-27). */
+  padding: max(10px, var(--ptitle-h, 34px), var(--shift-clear-top, 0px)) var(--pad-r)
+    max(var(--dots-h, 17px), var(--shift-clear-bottom, 0px)) var(--pad-l);
 }
 .grid {
   height: 100%;
@@ -170,14 +177,18 @@ button { font: inherit; color: inherit; background: none; border: 0; }
 }
 /* the dot stays small; the button around it is the size of a fingertip, and shrinks when there are many pages */
 #dots .dot {
-  /* --n is the number of pages: 24 px each while they fit, narrower when there are many */
-  display: inline-flex; align-items: center; justify-content: center; flex: none; width: clamp(10px, calc((100vw - 96px) / var(--n, 8)), 24px); height: 22px;
+  /* --n is the number of pages: 24 px each while they fit, narrower when there are many (160px reserved for
+     #dots's own padding + page-all + page-pause + apHistBtn, so those keep their size and only the dots shrink) */
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: clamp(10px, calc((100vw - 160px) / var(--n, 8)), 24px); height: 22px;
   padding: 0; border: none; background: transparent; cursor: pointer; outline: none; touch-action: none;
 }
 #dots .dot:focus-visible i { box-shadow: 0 0 0 1.5px var(--accent, #fff); }
 #dots .dot.aim i { background: rgba(255, 255, 255, 0.9); transform: scale(1.5); }
 #dots i { transition: width .25s, background .25s, transform .15s; }
-body.dots-hidden #dots { display: none; }
+/* "hidden" (Settings › Display › Page navigation) turns off the page indicators/jump-to-all/pause-rotate trio
+   (swipes, volume keys, long-press still work, #475) but #apHistBtn still needs the one row every page reserves
+   space for, so the row itself stays — only those three actually hide (2026-12-27). */
+body.dots-hidden #dots .dot, body.dots-hidden #dots .page-all, body.dots-hidden #dots .page-pause { display: none; }
 /* the page bar (Settings › Display › Page navigation): the same buttons with the page's icon and name */
 #dots .dot-ic, #dots .dot-nm { display: none; }
 #dots.pagebar {
@@ -216,7 +227,7 @@ body.pagebar-right #dots.pagebar.pb-vertical { left: auto; right: 6px; }
 /* always shown: the bar gets its own strip of the screen and the pages the rest */
 body.pagebar-docked { --pb-h: 52px; --pb-w: 76px; }
 body.pagebar-docked:not(.pagebar-left):not(.pagebar-right) #pager,
-body.pagebar-docked:not(.pagebar-left):not(.pagebar-right) .page { height: calc(100dvh - var(--pb-h)); }
+body.pagebar-docked:not(.pagebar-left):not(.pagebar-right) .page { height: calc(100dvh - var(--pb-h) - var(--offline-h, 0px)); }
 body.pagebar-docked:not(.pagebar-left):not(.pagebar-right) .page { padding-bottom: 10px; }
 body.pagebar-docked.controls-top:not(.pagebar-left):not(.pagebar-right) #pager { margin-top: var(--pb-h); }
 body.pagebar-docked #dots.pagebar:not(.pb-vertical) {
@@ -283,7 +294,7 @@ body.pagebar-docked.pagebar-right #dots.pagebar.pb-vertical { left: auto; right:
 body.night #pagePauseOverlay { display: none; }
 
 #ptitle {
-  position: fixed; left: 50%; top: 10px; transform: translate(-50%, -8px); z-index: 7;
+  position: fixed; left: 50%; top: calc(10px + var(--offline-h, 0px)); transform: translate(-50%, -8px); z-index: 7;
   padding: 5px 14px; border-radius: 99px; font-size: 13px; font-weight: 600;
   background: rgba(20, 24, 30, .92); border: 1px solid var(--line);
   opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s;
@@ -341,16 +352,35 @@ body.controls-top .battery-reminder { top: 84px; }
 .ov-name { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov-name b { color: var(--muted); font-weight: 600; }
 
+/* PC-unreachable banner (#offline pill + #wake button): normal flow inside #pcBanner, which sits above #pager as a
+   real sibling (index.html). main.js (observePcBanner) measures #pcBanner's real height into --offline-h, and
+   #pager/.page subtract it below, so the banner takes its own row instead of floating over a widget's content
+   (2026-12-27, replaces the old position:fixed top:28px/58px placement that could sit on top of a real layout
+   — e.g. a voice-chat/system page with a widget filling the whole page). */
+#pcBanner {
+  /* no z-index/stacking context of its own: body.night #wake (below) must stay a position:fixed descendant that
+     stacks at the body level, so its z-index:31 still beats #night's overlay (2026-12-27 regression — z-index:6
+     here trapped that 31 inside this element's own stacking context instead). */
+  display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+  padding: 0 var(--pad-r) 0 var(--pad-l);
+}
+/* the docked page bar reserves its own strip (--pb-h/--pb-w) the same way #pager does; the banner sits inside
+   whatever is left so it never shares a corner with a docked bar either */
+body.pagebar-docked.controls-top:not(.pagebar-left):not(.pagebar-right) #pcBanner { margin-top: var(--pb-h); }
+body.pagebar-docked.pagebar-left #pcBanner { margin-left: var(--pb-w); }
+body.pagebar-docked.pagebar-right #pcBanner { margin-right: var(--pb-w); }
 #offline {
-  /* The WebView itself is now sized clear of a shown status bar (MainActivity.applyInsetsToWeb), so top:0 would
-     already be below it; 28px is just the same design drop #overview etc. use (a one-line pill needs some air). */
-  position: fixed; top: 28px; right: var(--pad-r); z-index: 6; display: none;
-  font-size: 11.5px; padding: 3px 10px; border-radius: 99px; background: rgba(239, 68, 68, .18); color: #fca5a5;
+  display: none; font-size: 11.5px; padding: 3px 10px; margin-top: 10px; border-radius: 99px;
+  background: rgba(239, 68, 68, .18); color: #fca5a5;
 }
 body.offline #offline { display: flex; align-items: center; gap: 5px; }
 /* Wake-on-LAN: under the offline pill, only while the PC is unreachable (main.js shows it when the app can wake it) */
-#wake { position: fixed; top: 58px; right: var(--pad-r); z-index: 6; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 280px; }
-body.night #wake { z-index: 31; }
+#wake { position: relative; z-index: 6; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 280px; }
+/* On the night screen (AOD, a full-screen overlay with nothing else on it — #night below) this one stays the old
+   floating pill that drifts for OLED protection: there is no page content under it to cover. */
+body.night #wake {
+  position: fixed; top: 58px; right: var(--pad-r); z-index: 31; margin-top: 0;
+}
 /* on the night screen (and AOD) the button stays usable but wears the night colours, and drifts with the night clock
    when pixel shift is on: a bright pill in one place all night would mark an OLED screen (#1275) */
 /* html in front: the White theme's own rules for these come later with the same weight */
@@ -367,27 +397,29 @@ body.night.shifted #wake { right: calc(var(--pad-r) + 4vmin); transform: transla
 .ico.m { margin-right: .35em; }
 
 /* ---------- past approval requests ---------- */
-/* top-right, the same corner #offline/#wake already use for fixed chrome: visible on every page without opening
-   the overview or settings (#1 feedback: "where's the notifications page? I can't find it" — it must be obvious at a glance). A
-   widget's own content (e.g. the clock's "status" line) can start right at the top-left edge, so the top-left
-   corner was tried first and rejected: it landed on top of that text in the boss's own layout.
-   The plain top edge (no extra drop) was tried next and rejected too: on a real page lineup it collided with the
-   voice-chat widget's own settings shortcut and the system page's processor name — both also claim the top-right
-   corner on their first row, so the button needs the same "drop below whatever else is already there" distance
-   #offline/#wake already use (170px, not measured, just generous) even with nothing else on screen. */
-#apHistBtn {
-  position: fixed; top: 198px; right: var(--pad-r); z-index: 6;
-  height: 28px; border-radius: 99px; display: flex; align-items: center; gap: 5px; justify-content: center;
+/* buildDots() (main.js) moves #apHistBtn into the page-dots/all-pages/pause row (#dots), the one strip every page
+   already reserves real space for — so it shares that reserved space instead of floating over a widget's own
+   content (2026-12-27; the previous "drop below whatever is in the top-right corner" placement, #offline/#wake
+   included, still collided with a widget that fills the whole page on a real layout with several full-page
+   widgets in a row). It keeps its label text (not icon-only) so it stays as easy to notice as the old corner
+   button ("where's the notifications page? I can't find it" was the original feedback it was meant to fix). */
+#dots #apHistBtn {
+  position: static; flex: none; margin: 0 2px 0 6px; height: 22px; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 4px; justify-content: center;
   border: 1px solid rgba(255, 255, 255, .18); background: rgba(255, 255, 255, .08); color: var(--text, #fff);
-  font-size: 11.5px; padding: 0 11px;
+  border-radius: 99px; font-size: 10.5px; padding: 0 9px;
 }
-#apHistBtn .ico { width: 14px; height: 14px; flex: none; }
-body.night #apHistBtn { display: none; }
-/* #offline and (below it) #wake also claim this corner while the PC is unreachable: drop below both as well. */
-body.offline #apHistBtn { top: 368px; }
-/* docked top page bar (#dots.pagebar-docked.controls-top) spans the full width at the same corner: drop below it */
-body.pagebar-docked.controls-top #apHistBtn { top: calc(var(--pb-h, 52px) + 176px); }
-body.pagebar-docked.controls-top.offline #apHistBtn { top: calc(var(--pb-h, 52px) + 346px); }
+#dots #apHistBtn .ico { width: 12px; height: 12px; flex: none; }
+#dots.pagebar #apHistBtn { height: 40px; margin: 0 0 0 2px; font-size: 11.5px; padding: 0 10px; }
+/* the compact floating side pill (Settings > Display > "Controls on a side", not the full labeled page bar below):
+   a labelled pill here would widen #dots past the fixed clearance .page's own padding already budgets for it
+   (controls-side.spec.js, 2026-12-27 regression) - icon-only keeps it the same width as a .dot, like the rest of
+   this pill already is. */
+#dots.dots-vertical:not(.pagebar) #apHistBtn { width: 22px; height: 22px; padding: 0; margin: 2px 0 0; border-radius: 50%; }
+#dots.dots-vertical:not(.pagebar) #apHistBtn span { display: none; }
+#dots.pagebar.pb-vertical #apHistBtn { flex-direction: column; width: 64px; height: auto; min-height: 40px; padding: 6px 4px; gap: 3px; margin: 4px 0 0; }
+#dots.pagebar.pb-vertical #apHistBtn span { font-size: 9.5px; }
+body.night #apHistBtn { display: none; } /* the AOD overlay (#night) has no page-dots row to sit in */
 #apHist, .ah-detail {
   position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 91; background: #06080b;
   display: flex; flex-direction: column;
@@ -2364,7 +2396,9 @@ body.shifted:not(.shifted-grid) { transform: translate(var(--shift-x, 0px), var(
 body.shifted-grid { --page-shift-margin: var(--shift-distance); }
 /* The dots stay fixed. Leave room for their hit targets plus the maximum travel towards them.
    A docked bar already has a separate strip. The class and chained :not() work on older WebViews. */
-body.shifted-grid.has-page-dots:not(.pagebar-docked):not(.dots-hidden):not(.controls-top):not(.controls-left):not(.controls-right) {
+/* dots-hidden keeps this one clearance (apHistBtn still sits at the bottom-center spot, unlike the top/left/right
+   variants below, which only matter for a docked/floating bar that "hidden" never shows, 2026-12-27) */
+body.shifted-grid.has-page-dots:not(.pagebar-docked):not(.controls-top):not(.controls-left):not(.controls-right) {
   --shift-clear-bottom: calc(30px + var(--page-shift-margin));
 }
 body.shifted-grid.has-page-dots.controls-top:not(.pagebar-docked):not(.dots-hidden) {
@@ -2674,9 +2708,11 @@ html.beat-3 .dc-mic.on { opacity: .7; }
 /* Settings › Display › controls at the top (#181): the page dots and the Allow / Deny buttons move up, for a panel that
    stands below the screen, where the bottom edge is hard to reach */
 body.controls-top #dots { bottom: auto; top: 0px; }
-body.controls-top #ptitle { top: 34px; }
-/* the space the dots need moves from the bottom to the top */
-body.controls-top .page { padding-top: max(17px, var(--shift-clear-top, 0px)); padding-bottom: 10px; }
+body.controls-top #ptitle { top: calc(34px + var(--offline-h, 0px)); }
+/* the space the dots need moves from the bottom to the top (--dots-h: see observeDots, 2026-12-27). #ptitle moves
+   down to sit below the dots there too (body.controls-top #ptitle, below) - --ptitle-h already measures its real
+   bottom edge in that position, so the same max() still reserves whichever of the two reaches lower. */
+body.controls-top .page { padding-top: max(var(--dots-h, 17px), var(--ptitle-h, 57px), var(--shift-clear-top, 0px)); padding-bottom: 10px; }
 /* the header stays first; the buttons come right after it, above the request */
 body.controls-top .ap-head { order: -2; }
 body.controls-top .ap-foot { order: -1; margin-bottom: 4px; }
@@ -2694,9 +2730,12 @@ body.controls-right #dots.dots-vertical { left: auto; right: env(safe-area-inset
 #dots.dots-vertical .page-all { margin: 4px 0 2px; }
 #dots.dots-vertical .page-pause { margin: 0; }
 #dots.dots-vertical .page-pause::before { top: 0; right: -2px; bottom: -4px; left: -2px; }
-/* the space the dots need moves from the bottom to that side (a docked page bar has its own strip) */
-body.controls-left:not(.pagebar-docked):not(.dots-hidden) .page { padding-left: max(calc(env(safe-area-inset-left) + 26px), var(--shift-clear-left, 0px)); padding-bottom: 10px; }
-body.controls-right:not(.pagebar-docked):not(.dots-hidden) .page { padding-right: max(calc(env(safe-area-inset-right) + 26px), var(--shift-clear-right, 0px)); padding-bottom: 10px; }
+/* the space the dots need moves from the bottom to that side (a docked page bar has its own strip). Not excluded
+   when dots-hidden any more (2026-12-27): #apHistBtn (an icon-only circle here, see .dots-vertical:not(.pagebar)
+   above) still floats on that edge even with the dots/page-all/page-pause trio hidden, so the page still needs to
+   stay clear of it; --dots-w (observeDots) is its real measured width, not the old guessed 26px. */
+body.controls-left:not(.pagebar-docked) .page { padding-left: max(calc(env(safe-area-inset-left) + var(--dots-w, 26px)), var(--shift-clear-left, 0px)); padding-bottom: 10px; }
+body.controls-right:not(.pagebar-docked) .page { padding-right: max(calc(env(safe-area-inset-right) + var(--dots-w, 26px)), var(--shift-clear-right, 0px)); padding-bottom: 10px; }
 /* the prompt's buttons get a column of their own beside the request */
 body.controls-left .ap-card, body.controls-right .ap-card { --ap-col: clamp(88px, 24vw, 160px); position: relative; }
 body.controls-left .ap-card { padding-left: calc(var(--ap-col) + 30px); }

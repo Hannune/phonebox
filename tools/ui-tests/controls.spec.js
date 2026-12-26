@@ -120,6 +120,10 @@ test('the Pages editor finds the microphone by searching for mute only', async (
 for (const layout of ['classic', 'big']) {
   test(`microphone ${layout} layout mutes and changes gain from the keyboard`, async ({ page }) => {
     const options = layout === 'big' ? { layout } : {};
+    // +8px (2026-12-27): #dots's own real measured height (observeDots in main.js) is 24px, not the 17px this test's
+    // minimum-tap-target assertions below were calibrated against - restoring that much of the default 360px gives
+    // this tight 3-row-tall widget back the room it always had, rather than loosening what counts as "big enough".
+    await page.setViewportSize({ width: 780, height: 368 });
     await show(page, 'microphone', options, { w: 2, h: 3 });
     const widget = page.locator('.control-deck');
     const slider = page.getByRole('slider', { name: 'Desk microphone volume', exact: true });
@@ -509,7 +513,10 @@ for (const { label, viewport, w, h } of [
   { label: 'large', viewport: { width: 780, height: 460 }, w: 8, h: 4 },
   { label: 'medium', viewport: { width: 780, height: 360 }, w: 7, h: 3 },
   { label: 'short', viewport: { width: 780, height: 360 }, w: 5, h: 2 },
-  { label: '2x2', viewport: { width: 780, height: 360 }, w: 2, h: 2 },
+  // 368px, not 360 (2026-12-27): #dots's own real measured height (observeDots in main.js) is 24px, not the 17px
+  // this tight 2x2 widget's own minimum-readable-height assertion below was calibrated against - the +8px restores
+  // the room this cell always had, rather than loosening what counts as readable.
+  { label: '2x2', viewport: { width: 780, height: 368 }, w: 2, h: 2 },
 ]) {
   test('inline media sources fit a ' + label + ' widget', async ({ page }, testInfo) => {
     await page.setViewportSize(viewport);

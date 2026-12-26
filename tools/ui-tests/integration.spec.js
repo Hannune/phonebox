@@ -630,7 +630,12 @@ for (const [mode, rainy] of [['daily', true], ['hourly', true], ['daily', false]
         daily: { time: days, weather_code: [0, 61, 3, 95, 71, 2, 45], temperature_2m_max: [24, -12, 3, 31, 0, -5, 17],
           temperature_2m_min: [8, -18, -1, 22, -9, -11, 10], precipitation_probability_max: rain([null, 62, 10, 100, null, 25, 0]) },
         hourly: { time: hours, weather_code: hours.map((_, k) => [0, 61, 3, 95][k % 4]), temperature_2m: hours.map((_, k) => [5, -12, 0, 23, -3][k % 5]),
-          precipitation_probability: rain(hours.map((_, k) => [null, 62, 10, 100, 0, 25][k % 6])), is_day: hours.map(() => 1) },
+          // a period of 3, not 6 (2026-12-27): the widget samples every hour or every other hour depending on how many
+          // rows actually fit (widgets/basic.js's `step`, which this round's own real #dots-height reservation made a
+          // few px smaller, crossing that n>=10 threshold) - a period divisible by the stride (6 is, by 2) can line
+          // every sampled hour up with the same remainder, hiding rain from every row regardless of which real hour
+          // the test happens to run in. 3 is odd, so it cannot do that for a stride of 1 or 2 either.
+          precipitation_probability: rain(hours.map((_, k) => [null, 62, 100][k % 3])), is_day: hours.map(() => 1) },
       } })));
       await layout(page, [{ ...widget('forecast', { mode }), w: 4, h: 6 }], { weather: { city: 'Alpha', lat: 10, lon: 10 }, display: { language } });
       const fc = page.locator('.fc');

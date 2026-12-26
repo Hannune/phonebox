@@ -1,0 +1,19 @@
+/* The exact #apHistBtn/#offline/#wake/#pager geometry from commit 9cfcea59 (0.13.29, `git show
+   9cfcea59:android/app/src/main/assets/www/style.css`), before this round's #apHistBtn/#offline/#wake fix. Loaded
+   only by six-page-layout-overlap.spec.js's "@baseline" proof test via page.addStyleTag, never shipped. !important
+   because the current build's own #apHistBtn rule now has higher specificity (#dots #apHistBtn) than the old plain
+   #apHistBtn selector did, and this file must win over it to reproduce the old geometry exactly. */
+#apHistBtn {
+  position: fixed !important; top: calc(max(28px, var(--android-system-bars-top, 0px)) + 170px) !important;
+  right: var(--pad-r) !important; left: auto !important; bottom: auto !important; z-index: 6 !important;
+}
+body.offline #apHistBtn { top: calc(max(28px, var(--android-system-bars-top, 0px)) + 340px) !important; }
+#offline {
+  position: fixed !important; top: max(28px, var(--android-system-bars-top, 0px)) !important;
+  right: var(--pad-r) !important; left: auto !important; bottom: auto !important; margin-top: 0 !important; z-index: 6 !important;
+}
+#wake {
+  position: fixed !important; top: calc(max(28px, var(--android-system-bars-top, 0px)) + 30px) !important;
+  right: var(--pad-r) !important; left: auto !important; bottom: auto !important; margin-top: 0 !important; z-index: 6 !important;
+}
+#pager, .page { height: 100dvh !important; }
