@@ -37,16 +37,19 @@ The long-term goal is something closer to a real assistant: you talk, it works, 
 
 This is a debug test build, not a store release.
 
-Download: https://github.com/Hannune/phonebox/releases/download/v0.13.5/PhoneBox-hannune-0.13.5-debug.apk
+Download: https://github.com/Hannune/phonebox/releases/download/v0.13.30/PhoneBox-hannune-0.13.30-debug.apk
 
-sha256: 164fc116e40dd3b6392517bc0ff67740faa4070d27f4a5dc406276f53e5204e5
+sha256: 8dc0f7b50322e668e7be22fe25825b27f254c66cdc08cebf25fd76673b1982f9
 
-<img src="docs/hannune/release-qr-v0.13.5.png" width="200" alt="QR code for the 0.13.5 debug APK download link">
+<img src="docs/hannune/release-qr-v0.13.30.png" width="200" alt="QR code for the 0.13.30 debug APK download link">
 
 1. Download the APK from the link above, or scan the QR code with the phone.
-2. If PhoneBox is already installed on the phone, installing this APK over it keeps your pairing and the folders
-   you already picked, as long as the installed app was signed with the same key as this build (tested going
-   from the public 0.11.3 release to this 0.13.5 build).
+2. If PhoneBox is already installed on the phone, installing this APK over it should keep your pairing and the
+   folders you already picked, as long as the installed app was signed with the same key as this build, the
+   same way any Android app update does. Confirmed (going from the 0.13.5 release to this 0.13.30 build): Android
+   installs it as an update rather than a fresh install (`adb`'s own install-time logs show this). Not separately
+   confirmed: that the paired state and the chosen folders are still there and working once the upgraded app is
+   opened.
 3. Android's Play Protect can warn that the app isn't recognized, since it isn't distributed through the Play
    Store. Choose to install anyway (or "install without scanning" if that option is offered) to continue.
 4. Start the desktop agent on your computer first; the phone connects to it, not the other way around.
