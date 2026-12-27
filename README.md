@@ -39,7 +39,7 @@ This is a debug test build, not a store release.
 
 Download: https://github.com/Hannune/phonebox/releases/download/v0.13.30/PhoneBox-hannune-0.13.30-debug.apk
 
-sha256: 8dc0f7b50322e668e7be22fe25825b27f254c66cdc08cebf25fd76673b1982f9
+sha256: 7cd9d86e8037ec1e962eb59e37c86ea6e90b0232eb5c23496e26cfcfb626b390
 
 <img src="docs/hannune/release-qr-v0.13.30.png" width="200" alt="QR code for the 0.13.30 debug APK download link">
 
