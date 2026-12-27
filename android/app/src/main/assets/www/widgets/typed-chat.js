@@ -666,7 +666,11 @@ W['typed-chat'] = {
     sendBtn.type = 'button';
     const bar = h('div', 'tcw-bar', attachBtn, input, sendBtn);
 
-    box.append(head, engineBar, workspaceBar, unreadBanner, picker, msgList, attachList, attachStatus, attachGemmaHint, attachMenu, bar);
+    // At a short height (landscape, or a keyboard eating most of the screen), the engine buttons, folder row
+    // and message list together can be taller than the box. They go in their own scrolling region so that
+    // never pushes the input/send bar below the visible area: the bar is a sibling after it, not part of it.
+    const scroll = h('div', 'tcw-scroll', head, engineBar, workspaceBar, unreadBanner, picker, msgList, attachList, attachStatus, attachGemmaHint, attachMenu);
+    box.append(scroll, bar);
 
     let messages = loadMessages(); // { role: 'user' | 'assistant', text, label, ok, pending, requestId }
 
