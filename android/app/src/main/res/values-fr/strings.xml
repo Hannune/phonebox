@@ -39,6 +39,7 @@
     <string name="approval_notify_watch_channel">Demandes d\'autorisation de l\'agent IA</string>
     <string name="approval_notify_watch_title">PhoneBox connecté · Nous vous avertirons des nouvelles demandes d\'autorisation</string>
     <string name="approval_notify_channel">Demande d\'autorisation de l\'agent IA</string>
+    <string name="approval_notify_channel_quiet">Demande d\'autorisation de l\'agent IA (silencieuse)</string>
     <string name="approval_notify_title">%1$s a besoin de votre autorisation</string>
     <string name="bridge_media_switch">Afficher la musique du téléphone dans Lecture en cours</string>
     <string name="bridge_media_help">Le morceau qui joue sur ce téléphone s’affiche dans le widget Lecture en cours quand l’ordinateur ne lit rien, et les boutons du widget le contrôlent. Il ne quitte jamais le téléphone. Nécessite l’accès aux notifications.</string>

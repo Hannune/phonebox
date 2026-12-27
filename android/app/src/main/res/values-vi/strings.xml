@@ -41,6 +41,7 @@
     <string name="approval_notify_watch_channel">Yêu cầu quyền của tác nhân AI</string>
     <string name="approval_notify_watch_title">PhoneBox đã kết nối · Chúng tôi sẽ báo khi có yêu cầu quyền mới</string>
     <string name="approval_notify_channel">Yêu cầu quyền của tác nhân AI</string>
+    <string name="approval_notify_channel_quiet">Yêu cầu quyền của tác nhân AI (im lặng)</string>
     <string name="approval_notify_title">%1$s cần quyền của bạn</string>
     <string name="bridge_media_switch">Hiện nhạc của điện thoại trong Đang phát</string>
     <string name="bridge_media_help">Bài hát đang phát trên điện thoại này hiện trong tiện ích Đang phát khi máy tính không phát gì, và các nút của tiện ích điều khiển nó. Nó không bao giờ rời khỏi điện thoại. Cần quyền truy cập thông báo.</string>

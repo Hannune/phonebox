@@ -39,6 +39,7 @@
     <string name="approval_notify_watch_channel">AI エージェントの許可リクエスト</string>
     <string name="approval_notify_watch_title">PhoneBox 接続済み・新しい承認リクエストが来たらお知らせします</string>
     <string name="approval_notify_channel">AI エージェントの許可リクエスト</string>
+    <string name="approval_notify_channel_quiet">AI エージェントの許可リクエスト（サイレント）</string>
     <string name="approval_notify_title">%1$s が許可を必要としています</string>
     <string name="bridge_media_switch">スマホの音楽を「再生中」に表示</string>
     <string name="bridge_media_help">パソコンが何も再生していないとき、このスマホで再生中の曲が「再生中」ウィジェットに表示され、ウィジェットのボタンで操作できます。スマホの外には出ません。通知へのアクセスが必要です。</string>

@@ -39,6 +39,7 @@
     <string name="approval_notify_watch_channel">Richieste di autorizzazione dell\'agente IA</string>
     <string name="approval_notify_watch_title">PhoneBox connesso · Ti avviseremo per le nuove richieste di autorizzazione</string>
     <string name="approval_notify_channel">Richiesta di autorizzazione dell\'agente IA</string>
+    <string name="approval_notify_channel_quiet">Richiesta di autorizzazione dell\'agente IA (silenziosa)</string>
     <string name="approval_notify_title">%1$s ha bisogno della tua autorizzazione</string>
     <string name="bridge_media_switch">Mostra la musica del telefono in In riproduzione</string>
     <string name="bridge_media_help">Il brano in riproduzione su questo telefono appare nel widget In riproduzione quando il computer non riproduce nulla, e i pulsanti del widget lo controllano. Non lascia mai il telefono. Richiede l’accesso alle notifiche.</string>

@@ -41,6 +41,7 @@
     <string name="approval_notify_watch_channel">Αιτήματα άδειας AI πράκτορα</string>
     <string name="approval_notify_watch_title">Το PhoneBox είναι συνδεδεμένο · Θα σας ειδοποιήσουμε για νέα αιτήματα άδειας</string>
     <string name="approval_notify_channel">Αίτημα άδειας AI πράκτορα</string>
+    <string name="approval_notify_channel_quiet">Αίτημα άδειας AI πράκτορα (σιωπηλό)</string>
     <string name="approval_notify_title">Ο %1$s χρειάζεται την άδειά σας</string>
     <string name="bridge_media_switch">Εμφάνιση της μουσικής του τηλεφώνου στο «Παίζει τώρα»</string>
     <string name="bridge_media_help">Το τραγούδι που παίζει σε αυτό το τηλέφωνο εμφανίζεται στο widget «Παίζει τώρα» όταν ο υπολογιστής δεν παίζει τίποτα, και τα κουμπιά του widget το ελέγχουν. Δεν φεύγει ποτέ από το τηλέφωνο. Χρειάζεται πρόσβαση στις ειδοποιήσεις.</string>

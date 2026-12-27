@@ -1219,6 +1219,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onResume() {
         super.onResume()
+        isForeground = true
         ClipboardService.sync(applicationContext) // Phone bridge: starts, stops or reconnects it to match the switch
         if (FileAccessPrefs.pruneLostPermissions(applicationContext) or FileAccessPrefs.outsidePermissionChanged(applicationContext))
             FileAccessService.foldersChanged(applicationContext) // also covers coming back from the all-files settings screen
@@ -1368,6 +1369,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     override fun onPause() {
+        isForeground = false
         // The flash goes out with the pause, under the lock the bridge's setTorch checks `resumed` with, so a light
         // that raced the pause cannot outlast it; the panel's own off may not run once the WebView is paused.
         synchronized(torch) {
@@ -2422,6 +2424,10 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     companion object {
+        /** True only between onResume and onPause: lets [ApprovalNotifyService] tell a request that arrives while
+         *  the panel is on screen (the in-app card already shows it) from one while the phone is elsewhere, asleep
+         *  or locked (onPause fires for all three), so only the latter pops a loud heads-up over whatever is open. */
+        @Volatile var isForeground = false
         private const val FILE_ACCESS_PICK_TREE = 7301
         private const val FILE_ACCESS_OUTSIDE_PERMISSION = 7302
         private const val CHAT_ATTACH_PICK_FILES = 7310

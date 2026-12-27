@@ -39,6 +39,7 @@
     <string name="approval_notify_watch_channel">KI-Agent-Berechtigungsanfragen</string>
     <string name="approval_notify_watch_title">PhoneBox verbunden · Wir benachrichtigen Sie bei neuen Berechtigungsanfragen</string>
     <string name="approval_notify_channel">KI-Agent-Berechtigungsanfrage</string>
+    <string name="approval_notify_channel_quiet">KI-Agent-Berechtigungsanfrage (lautlos)</string>
     <string name="approval_notify_title">%1$s benötigt deine Berechtigung</string>
     <string name="bridge_media_switch">Musik des Telefons unter „Wiedergabe“ anzeigen</string>
     <string name="bridge_media_help">Der Song, der auf diesem Telefon läuft, erscheint im Wiedergabe-Widget, wenn der Computer nichts abspielt, und die Tasten des Widgets steuern ihn. Er verlässt das Telefon nie. Benötigt Zugriff auf Mitteilungen.</string>

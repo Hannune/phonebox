@@ -41,6 +41,9 @@
     <string name="approval_notify_watch_channel">AI agent permission prompts</string>
     <string name="approval_notify_watch_title">PhoneBox connected · We\'ll let you know about new approval requests</string>
     <string name="approval_notify_channel">AI agent permission prompt</string>
+    <!-- Posted while the panel is on screen: shows in the tray with no sound/vibration, since the in-app card
+         already shows the same request (Settings › General › AI coding agent permission prompts). -->
+    <string name="approval_notify_channel_quiet">AI agent permission prompt (quiet)</string>
     <!-- %1$s is the agent's name (Claude Code, Cursor…). -->
     <string name="approval_notify_title">%1$s needs your permission</string>
     <!-- Same tool names as panel.historyTool.* in locale-zz-approval-history.js (JS translates the in-app

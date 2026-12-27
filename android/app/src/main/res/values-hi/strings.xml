@@ -39,6 +39,7 @@
     <string name="approval_notify_watch_channel">AI एजेंट अनुमति अनुरोध</string>
     <string name="approval_notify_watch_title">PhoneBox कनेक्ट है · नया अनुमति अनुरोध आने पर हम आपको सूचित करेंगे</string>
     <string name="approval_notify_channel">AI एजेंट अनुमति अनुरोध</string>
+    <string name="approval_notify_channel_quiet">AI एजेंट अनुमति अनुरोध (मौन)</string>
     <string name="approval_notify_title">%1$s को आपकी अनुमति चाहिए</string>
     <string name="bridge_media_switch">फ़ोन का संगीत «अभी चल रहा है» में दिखाएँ</string>
     <string name="bridge_media_help">जब कंप्यूटर कुछ नहीं बजा रहा हो, तब इस फ़ोन पर चल रहा गाना «अभी चल रहा है» विजेट में दिखता है और विजेट के बटन उसे नियंत्रित करते हैं। यह फ़ोन से बाहर कभी नहीं जाता। सूचना एक्सेस ज़रूरी है।</string>

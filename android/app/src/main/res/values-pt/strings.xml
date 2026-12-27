@@ -39,6 +39,7 @@
     <string name="approval_notify_watch_channel">Pedidos de autorização do agente de IA</string>
     <string name="approval_notify_watch_title">PhoneBox ligado · Avisamos quando chegar um novo pedido de autorização</string>
     <string name="approval_notify_channel">Pedido de autorização do agente de IA</string>
+    <string name="approval_notify_channel_quiet">Pedido de autorização do agente de IA (silencioso)</string>
     <string name="approval_notify_title">%1$s precisa da sua autorização</string>
     <string name="bridge_media_switch">Mostrar a música do telemóvel em A reproduzir</string>
     <string name="bridge_media_help">A música que está a tocar neste telemóvel aparece no widget A reproduzir quando o computador não reproduz nada, e os botões do widget controlam-na. Nunca sai do telemóvel. Requer acesso às notificações.</string>

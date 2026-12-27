@@ -39,6 +39,7 @@
     <string name="approval_notify_watch_channel">AI 代理權限請求</string>
     <string name="approval_notify_watch_title">PhoneBox 已連線・有新的權限請求時會通知您</string>
     <string name="approval_notify_channel">AI 代理權限請求</string>
+    <string name="approval_notify_channel_quiet">AI 代理權限請求（靜音）</string>
     <string name="approval_notify_title">%1$s 需要您的許可</string>
     <string name="bridge_media_switch">在「正在播放」中顯示手機的音樂</string>
     <string name="bridge_media_help">當電腦沒有播放任何內容時，這支手機正在播放的歌曲會顯示在「正在播放」小工具中，小工具的按鈕可控制它。它不會離開手機。需要通知存取權限。</string>

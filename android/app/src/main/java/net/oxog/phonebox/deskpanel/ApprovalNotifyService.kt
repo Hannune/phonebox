@@ -174,7 +174,7 @@ class ApprovalNotifyService : Service() {
         }
     }
 
-    private data class PendingApproval(val id: String, val source: String, val project: String, val tool: String, val expiresAt: Long)
+    internal data class PendingApproval(val id: String, val source: String, val project: String, val tool: String, val expiresAt: Long)
 
     private fun pendingApprovals(current: AgentLink): List<PendingApproval>? = try {
         val reply = current.request("GET", "/api/approvals")
@@ -218,12 +218,19 @@ class ApprovalNotifyService : Service() {
         else -> tool
     }
 
-    private fun postNotification(a: PendingApproval) {
+    internal fun postNotification(a: PendingApproval) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        // The in-app card already shows this request while the panel is on screen: a loud heads-up on top of it
+        // would only cover the card's own title and project name (2026-12-27). Posting to the tray still happens
+        // either way (answered()/reconcileWithServer()'s diff against the tray needs it there), just quietly.
+        val quiet = MainActivity.isForeground
+        val channel = if (quiet) QUIET_CHANNEL else CHANNEL
         if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel(CHANNEL, getString(R.string.approval_notify_channel), NotificationManager.IMPORTANCE_HIGH)
-            channel.enableVibration(true)
-            manager.createNotificationChannel(channel)
+            val importance = if (quiet) NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_HIGH
+            val name = getString(if (quiet) R.string.approval_notify_channel_quiet else R.string.approval_notify_channel)
+            val ch = NotificationChannel(channel, name, importance)
+            if (!quiet) ch.enableVibration(true)
+            manager.createNotificationChannel(ch)
         }
         val immutable = if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0
         val open = PendingIntent.getActivity(this, a.id.hashCode(),
@@ -233,8 +240,9 @@ class ApprovalNotifyService : Service() {
         val title = getString(R.string.approval_notify_title, a.source)
         val tool = localizedTool(a.tool)
         val text = if (a.project.isNotEmpty()) "$tool \u2014 ${a.project}" else tool
-        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL)
-            else @Suppress("DEPRECATION") Notification.Builder(this).setPriority(Notification.PRIORITY_HIGH).setVibrate(longArrayOf(0, 250, 150, 250))
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channel)
+            else @Suppress("DEPRECATION") Notification.Builder(this).setPriority(if (quiet) Notification.PRIORITY_LOW else Notification.PRIORITY_HIGH)
+                .let { if (quiet) it else it.setVibrate(longArrayOf(0, 250, 150, 250)) }
         // the real id, not just its hashCode (the notify() id below): activeApprovalIds() reads this back to know
         // which open card each notification on screen is for, without keeping its own copy anywhere.
         builder.setSmallIcon(R.drawable.ic_tile).setContentTitle(title).setContentText(text)
@@ -284,10 +292,13 @@ class ApprovalNotifyService : Service() {
     }
 
     companion object {
-        private const val CHANNEL = "approval-notify"
+        internal const val CHANNEL = "approval-notify"
+        /** Same tag/id scheme as [CHANNEL] (posted while [MainActivity.isForeground]): the tray entry still exists
+         *  for [reconcileWithServer]'s diff and for [answered] to cancel, it just does not pop up or make a sound. */
+        internal const val QUIET_CHANNEL = "approval-notify-quiet"
         private const val WATCH_CHANNEL = "approval-notify-watch"
         private const val WATCH_NOTIFICATION_ID = 9
-        private const val NOTIFICATION_TAG = "approval"
+        internal const val NOTIFICATION_TAG = "approval"
         private const val EXTRA_APPROVAL_ID = "approvalId"
         /** How much longer than the server's own ExpiresAt a notification's setTimeoutAfter waits, so a phone clock
          *  running a little behind the computer's does not make it vanish while the request could still be live. */

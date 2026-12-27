@@ -39,6 +39,7 @@
     <string name="approval_notify_watch_channel">คำขออนุญาตของเอเจนต์ AI</string>
     <string name="approval_notify_watch_title">PhoneBox เชื่อมต่อแล้ว · เราจะแจ้งเตือนเมื่อมีคำขออนุญาตใหม่</string>
     <string name="approval_notify_channel">คำขออนุญาตของเอเจนต์ AI</string>
+    <string name="approval_notify_channel_quiet">คำขออนุญาตของเอเจนต์ AI (ปิดเสียง)</string>
     <string name="approval_notify_title">%1$s ต้องการการอนุญาตจากคุณ</string>
     <string name="bridge_media_switch">แสดงเพลงของโทรศัพท์ใน “กำลังเล่น”</string>
     <string name="bridge_media_help">เพลงที่เล่นบนโทรศัพท์เครื่องนี้จะแสดงในวิดเจ็ต “กำลังเล่น” เมื่อคอมพิวเตอร์ไม่ได้เล่นอะไร และปุ่มของวิดเจ็ตจะควบคุมเพลงนั้น ข้อมูลไม่ออกจากโทรศัพท์ ต้องได้รับสิทธิ์เข้าถึงการแจ้งเตือน</string>

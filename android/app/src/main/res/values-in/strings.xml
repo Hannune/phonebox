@@ -39,6 +39,7 @@
     <string name="approval_notify_watch_channel">Permintaan izin agen AI</string>
     <string name="approval_notify_watch_title">PhoneBox tersambung · Kami akan memberi tahu Anda saat ada permintaan izin baru</string>
     <string name="approval_notify_channel">Permintaan izin agen AI</string>
+    <string name="approval_notify_channel_quiet">Permintaan izin agen AI (senyap)</string>
     <string name="approval_notify_title">%1$s memerlukan izin Anda</string>
     <string name="bridge_media_switch">Tampilkan musik ponsel di Sedang diputar</string>
     <string name="bridge_media_help">Lagu yang diputar di ponsel ini muncul di widget Sedang diputar saat komputer tidak memutar apa pun, dan tombol widget mengendalikannya. Tidak pernah keluar dari ponsel. Memerlukan akses notifikasi.</string>

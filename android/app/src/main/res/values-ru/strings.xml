@@ -39,6 +39,7 @@
     <string name="approval_notify_watch_channel">Запросы разрешений от ИИ-агента</string>
     <string name="approval_notify_watch_title">PhoneBox подключён · Мы сообщим о новом запросе разрешения</string>
     <string name="approval_notify_channel">Запрос разрешения от ИИ-агента</string>
+    <string name="approval_notify_channel_quiet">Запрос разрешения от ИИ-агента (тихий)</string>
     <string name="approval_notify_title">%1$s нужно ваше разрешение</string>
     <string name="bridge_media_switch">Показывать музыку телефона в «Сейчас играет»</string>
     <string name="bridge_media_help">Песня, которая играет на этом телефоне, появляется в виджете «Сейчас играет», когда компьютер ничего не воспроизводит, а кнопки виджета управляют ею. Она никогда не покидает телефон. Нужен доступ к уведомлениям.</string>

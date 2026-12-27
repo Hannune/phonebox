@@ -39,6 +39,7 @@
     <string name="approval_notify_watch_channel">AI 에이전트 승인 요청</string>
     <string name="approval_notify_watch_title">PhoneBox 연결됨 · 새 승인 요청이 오면 알려드립니다</string>
     <string name="approval_notify_channel">AI 에이전트 승인 요청</string>
+    <string name="approval_notify_channel_quiet">AI 에이전트 승인 요청(무음)</string>
     <string name="approval_notify_title">%1$s 가 승인을 기다립니다</string>
     <string name="approval_tool_bash">명령 실행</string>
     <string name="approval_tool_edit">파일 수정</string>

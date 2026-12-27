@@ -39,6 +39,7 @@
     <string name="approval_notify_watch_channel">Žádosti o oprávnění AI agenta</string>
     <string name="approval_notify_watch_title">PhoneBox připojen · Upozorníme vás na nové žádosti o oprávnění</string>
     <string name="approval_notify_channel">Žádost o oprávnění AI agenta</string>
+    <string name="approval_notify_channel_quiet">Žádost o oprávnění AI agenta (tichá)</string>
     <string name="approval_notify_title">%1$s potřebuje vaše oprávnění</string>
     <string name="bridge_media_switch">Zobrazit hudbu z telefonu v Právě hraje</string>
     <string name="bridge_media_help">Skladba, která hraje v tomto telefonu, se zobrazí ve widgetu Právě hraje, když počítač nic nehraje, a tlačítka widgetu ji ovládají. Telefon neopouští. Vyžaduje přístup k oznámením.</string>

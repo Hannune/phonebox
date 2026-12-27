@@ -33,6 +33,7 @@
     <string name="approval_notify_watch_channel">Cereri de permisiune ale agentului IA</string>
     <string name="approval_notify_watch_title">PhoneBox conectat · Te vom anunța când apare o nouă cerere de permisiune</string>
     <string name="approval_notify_channel">Cerere de permisiune a agentului IA</string>
+    <string name="approval_notify_channel_quiet">Cerere de permisiune a agentului IA (silențioasă)</string>
     <string name="approval_notify_title">%1$s are nevoie de permisiunea ta</string>
     <string name="bridge_media_switch">Afișează muzica telefonului în „În redare”</string>
     <string name="bridge_media_help">Melodia redată pe acest telefon apare în widgetul „În redare” când computerul nu redă nimic, iar butoanele widgetului o controlează. Nu părăsește niciodată telefonul. Necesită acces la notificări.</string>

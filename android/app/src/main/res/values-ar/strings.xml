@@ -39,6 +39,7 @@
     <string name="approval_notify_watch_channel">طلبات إذن وكيل الذكاء الاصطناعي</string>
     <string name="approval_notify_watch_title">PhoneBox متصل · سنُعلمك عند وصول طلب إذن جديد</string>
     <string name="approval_notify_channel">طلب إذن وكيل الذكاء الاصطناعي</string>
+    <string name="approval_notify_channel_quiet">طلب إذن وكيل الذكاء الاصطناعي (صامت)</string>
     <string name="approval_notify_title">يحتاج %1$s إلى إذنك</string>
     <string name="bridge_media_switch">عرض موسيقى الهاتف في «قيد التشغيل»</string>
     <string name="bridge_media_help">تظهر الأغنية التي تُشغَّل على هذا الهاتف في أداة «قيد التشغيل» عندما لا يشغّل الكمبيوتر شيئًا، وتتحكم بها أزرار الأداة. لا تغادر الهاتف أبدًا. تحتاج إلى إذن الوصول إلى الإشعارات.</string>
