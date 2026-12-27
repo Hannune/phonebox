@@ -39,17 +39,18 @@ This is a debug test build, not a store release.
 
 Download: https://github.com/Hannune/phonebox/releases/download/v0.13.30/PhoneBox-hannune-0.13.30-debug.apk
 
-sha256: 7cd9d86e8037ec1e962eb59e37c86ea6e90b0232eb5c23496e26cfcfb626b390
+sha256: 722e72d8d67cb7384cf52f17f38db8548400386a8c1cfd6ebe25bc5527225a20
 
 <img src="docs/hannune/release-qr-v0.13.30.png" width="200" alt="QR code for the 0.13.30 debug APK download link">
 
 1. Download the APK from the link above, or scan the QR code with the phone.
 2. If PhoneBox is already installed on the phone, installing this APK over it should keep your pairing and the
    folders you already picked, as long as the installed app was signed with the same key as this build, the
-   same way any Android app update does. Confirmed (going from the 0.13.5 release to this 0.13.30 build): Android
-   installs it as an update rather than a fresh install (`adb`'s own install-time logs show this). Not separately
-   confirmed: that the paired state and the chosen folders are still there and working once the upgraded app is
-   opened.
+   same way any Android app update does. Confirmed: installing this build over this fork's immediately
+   preceding build (not separately published) kept the existing pairing, and the phone reconnected on its own
+   with no re-scan needed. Going from the published 0.13.5 release straight to this 0.13.30 build has not been
+   separately confirmed the same way — only that Android installs it as an update rather than a fresh install
+   (`adb`'s own install-time logs show this).
 3. Android's Play Protect can warn that the app isn't recognized, since it isn't distributed through the Play
    Store. Choose to install anyway (or "install without scanning" if that option is offered) to continue.
 4. Start the desktop agent on your computer first; the phone connects to it, not the other way around.
